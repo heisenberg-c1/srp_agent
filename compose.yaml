@@ -51,7 +51,7 @@ services:
       - "5432:5432"
     volumes:
       # 与 .env.example 注释中的 docker run 命令保持一致的挂载点（pgvector 官方示例路径）
-      - srp_pgdata:/var/lib/postgresql
+      - srp_pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d srp_agent"]
       interval: 10s
