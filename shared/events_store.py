@@ -25,6 +25,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.pool import NullPool, StaticPool
 
 from shared.logging import LogEvent
+from shared.schema import schema_managed_by_alembic
 
 # 最近事件查询（WHERE user_id + ORDER BY ts DESC）的复合索引名。
 EVENT_USER_TS_INDEX = "ix_interaction_events_user_ts"
@@ -178,7 +179,9 @@ class SQLAlchemyEventRepository:
         return int(total or 0)
 
     async def setup(self) -> None:
-        """幂等建表（`create_all` 仅在缺表时执行），装配期调用一次。"""
+        """建表（装配期调用一次）：Postgres 由 Alembic 负责，SQLite 仍 create_all。"""
+        if schema_managed_by_alembic(self._engine):
+            return
         async with self._engine.begin() as conn:
             await conn.run_sync(_Base.metadata.create_all)
 

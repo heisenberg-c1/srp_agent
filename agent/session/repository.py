@@ -21,6 +21,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.pool import StaticPool
 
 from agent.session.models import SessionContext
+from shared.schema import schema_managed_by_alembic
 
 # 会话列表查询（WHERE user_id + ORDER BY created_at DESC）的复合索引名。
 SESSION_USER_CREATED_INDEX = "ix_sessions_user_created"
@@ -145,7 +146,9 @@ class SQLAlchemySessionRepository:
             return True
 
     async def setup(self) -> None:
-        """幂等建表（`create_all` 仅在缺表时执行），装配期调用一次。"""
+        """建表（装配期调用一次）：Postgres 由 Alembic 负责，SQLite 仍 create_all。"""
+        if schema_managed_by_alembic(self._engine):
+            return
         async with self._engine.begin() as conn:
             await conn.run_sync(_Base.metadata.create_all)
 

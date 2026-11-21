@@ -52,6 +52,7 @@ from shared.lark.models import (
     LarkTokenSet,
 )
 from shared.lark.token_cipher import LarkTokenCipher
+from shared.schema import schema_managed_by_alembic
 
 logger = logging.getLogger(__name__)
 
@@ -202,7 +203,9 @@ class SQLAlchemyLarkBindingRepository:
     # —— 装配 ——
 
     async def setup(self) -> None:
-        """幂等建表（缺表才建），装配期调用一次。"""
+        """建表（装配期调用一次）：Postgres 由 Alembic 负责，SQLite 仍 create_all。"""
+        if schema_managed_by_alembic(self._engine):
+            return
         async with self._engine.begin() as conn:
             await conn.run_sync(_Base.metadata.create_all)
 
