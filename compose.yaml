@@ -131,6 +131,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8101/health', timeout=3)\""]
       interval: 10s
@@ -168,6 +170,20 @@ services:
       start_period: 15s
     logging: *default-logging
     restart: unless-stopped
+
+  migrate:
+    build: 
+      context: ., 
+      dockerfile: Dockerfile.api
+    command: [".venv/bin/python", "-m", "alembic", "upgrade", "head"]
+    image: srp-agent-api:latest
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/srp_agent
+      LARK_DATABASE_URL: postgresql://postgres:postgres@postgres:5432/srp_agent
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
 
   api:
     # FastAPI 交互服务（Agent 组合根 + 全部接口），Linux 容器内裸 uvicorn 即可
@@ -242,6 +258,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       tools_mcp:
         condition: service_healthy
       # 等 MCP 服务 healthy 再启动：MCP 客户端连接失败会降级为空工具集，
