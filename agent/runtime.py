@@ -79,6 +79,7 @@ from services.tools_mcp.client_config import (
 )
 from services.tools_mcp.config import MCPTransport
 from settings import RuntimeSettings, get_settings
+from shared.db import get_engine
 from shared.embeddings import EmbeddingConfig
 from shared.lark import LARK_MCP_SERVER_NAME
 from shared.logging import EVENT_LOGGER_NAME, current_trace_id, log_request_finished
@@ -197,7 +198,11 @@ class AgentRuntime:
         try:
             memory_backends = await build_memory_backends(cfg, database_url=database_url)
             acquired.append(memory_backends.aclose)
-            session_backend = await build_session_backend(database_url, config=cfg.session)
+            session_backend = await build_session_backend(
+                database_url,
+                config=cfg.session,
+                engine=get_engine(database_url) if database_url else None,
+            )
             acquired.append(session_backend.aclose)
             # 带外保存端与图共享同一 store / LLMService（三个共享实例规则）。
             memory_store = MemoryStore(memory_backends.store, recall_config=cfg.memory.recall)

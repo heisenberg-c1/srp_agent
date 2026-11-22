@@ -35,6 +35,7 @@ from app.metrics import MetricsRegistry
 from app.request_context import REQUEST_ID_HEADER_OUT, RequestContextMiddleware
 from app.routes import chat, health, logs, metrics, sessions
 from settings import get_settings
+from shared.db import dispose_all, get_no_pool_engine
 from shared.events_sink import EventStoreSink, build_event_sink
 from shared.events_store import EventRepository
 from shared.logging import (
@@ -74,7 +75,9 @@ def create_app(
     elif event_sink is not None:
         repository = event_sink.repository
     else:
-        sink, repository = build_event_sink(settings.database_url)
+        # dev 无 DSN 时传 None：让仓库自建内存引擎并自己释放（注入的话没人能关它）。
+        event_engine = get_no_pool_engine(settings.database_url) if settings.database_url else None
+        sink, repository = build_event_sink(settings.database_url, engine=event_engine)
     app_state_event_repository = repository
     app_state_event_sink = sink
     # 指标注册表（进程级）：与事件 sink 吃同一条事件总线（口径同源，见 app/metrics.py）。
@@ -100,6 +103,8 @@ def create_app(
             # 注销订阅：监听器注册表是**进程级全局**的，残留会让下一个 app（测试/重启）
             # 继续把事件写进已关停的注册表（与 sink 同一口径）。
             unsubscribe_events(app_state_metrics.observe)
+            # 统一释放共享引擎（私有引擎由各仓库 aclose 释放，两者职责不重叠）。
+            await dispose_all()
 
     # 日志单点配置：service=api（事件按进程归属），格式/级别来自 LOG_* 环境项。
     configure_logging(LoggingConfig.from_settings(settings, service=ServiceName.API))

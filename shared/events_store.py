@@ -20,10 +20,10 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import JSON, DateTime, Index, Integer, Text, select
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
-from sqlalchemy.pool import NullPool, StaticPool
 
+from shared.db import new_engine
 from shared.logging import LogEvent
 from shared.schema import schema_managed_by_alembic
 
@@ -136,8 +136,9 @@ class SQLAlchemyEventRepository:
         engine: AsyncEngine | None = None,
     ) -> None:
         """构造仓库。显式传 engine 覆盖 DSN（测试隔离用），否则按 database_url 建 engine。"""
-        self._engine = engine or _build_engine(_plain_dsn(database_url))
+        self._engine = engine or new_engine(_plain_dsn(database_url))
         self._session_factory = async_sessionmaker(self._engine, expire_on_commit=False)
+        self._owns_engine = engine is None
 
     async def append(self, events: list[LogEvent]) -> None:
         """批量插入事件：单事务写入整批（空批直接返回，避免空事务）。"""
@@ -187,7 +188,8 @@ class SQLAlchemyEventRepository:
 
     async def aclose(self) -> None:
         """关闭连接池（进程退出 / 测试收尾）。"""
-        await self._engine.dispose()
+        if self._owns_engine:
+            await self._engine.dispose()
 
 
 def _to_row(event: LogEvent) -> InteractionEventRow:
@@ -239,34 +241,11 @@ def _to_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-def _build_engine(database_url: str | None) -> AsyncEngine:
-    """按 DSN 有无构造异步 engine：无 → SQLite memory；有 → 给定 DSN（Postgres/文件 SQLite）。
-
-    **统一 NullPool**（与 `agent/session/repository.py` 的 StaticPool 有意不同）：事件表的
-    写入方是**带外线程自己的事件循环**，读方在主循环 —— 连接池把连接绑在「建它的那个循环」
-    上，跨循环复用即报错。NullPool 每次操作新建连接、用完即关，天然跨循环安全；事件写入是
-    低频批量（一批一次连接），连接开销可忽略，换来的正确性更重要。
-
-    例外：`database_url is None`（dev 默认的内存库）必须 StaticPool —— `:memory:`
-    与连接一一对应，换连接即换库、数据会凭空消失。
-    """
-    if database_url is None:
-        return create_async_engine(
-            "sqlite+aiosqlite:///:memory:",
-            poolclass=StaticPool,
-            connect_args={"check_same_thread": False},
-        )
-    url = database_url
-    if url.startswith("postgresql://"):
-        url = url.replace("postgresql://", "postgresql+psycopg://", 1)
-    elif url.startswith("postgres://"):
-        url = url.replace("postgres://", "postgresql+psycopg://", 1)
-    return create_async_engine(url, poolclass=NullPool)
-
-
-def build_event_repository(database_url: str | None = None) -> SQLAlchemyEventRepository:
+def build_event_repository(
+    database_url: str | None = None, *, engine: AsyncEngine | None = None
+) -> SQLAlchemyEventRepository:
     """统一构造事件仓库：有 DSN → Postgres；无 → SQLite memory（镜像会话/记忆后端裁决）。"""
-    return SQLAlchemyEventRepository(_plain_dsn(database_url))
+    return SQLAlchemyEventRepository(_plain_dsn(database_url), engine=engine)
 
 
 def _plain_dsn(database_url: str | None) -> str | None:

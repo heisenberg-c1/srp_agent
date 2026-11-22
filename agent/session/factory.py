@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from sqlalchemy.ext.asyncio import AsyncEngine
+
 from agent.core.config import SessionBehaviorConfig
 from agent.session.manager import SessionManager
 from agent.session.repository import (
@@ -37,6 +39,7 @@ async def build_session_backend(
     database_url: str | None = None,
     *,
     config: SessionBehaviorConfig | None = None,
+    engine: AsyncEngine | None = None,
 ) -> SessionBackend:
     """会话模块自装入：dev=SQLite memory / prod=Postgres（DSN 有无裁决，镜像记忆后端）。
 
@@ -44,6 +47,6 @@ async def build_session_backend(
     集中；装配细节（setup 建表、manager 构造）收敛在本模块，调用方无需了解
     `sessions` 表与 TTL 实现。
     """
-    repository = build_session_repository(database_url)
+    repository = build_session_repository(database_url, engine=engine)
     await repository.setup()
     return SessionBackend(repository=repository, manager=SessionManager(repository, config=config))

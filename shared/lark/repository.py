@@ -34,10 +34,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 from sqlalchemy import DateTime, Integer, Text, delete, update
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
-from sqlalchemy.pool import StaticPool
 
+from shared.db import new_engine
 from shared.lark.errors import (
     BINDING_DISABLED_REASON,
     LarkBoundError,
@@ -197,8 +197,9 @@ class SQLAlchemyLarkBindingRepository:
         """构造仓库。显式传 engine 覆盖 DSN（测试隔离用）；`refresh_skew_s` 为提前刷新量。"""
         self._cipher = cipher
         self._refresh_skew_s = refresh_skew_s
-        self._engine = engine or _build_engine(database_url)
+        self._engine = engine or new_engine(database_url)
         self._session_factory = async_sessionmaker(self._engine, expire_on_commit=False)
+        self._owns_engine = engine is None
 
     # —— 装配 ——
 
@@ -211,7 +212,8 @@ class SQLAlchemyLarkBindingRepository:
 
     async def aclose(self) -> None:
         """关闭连接池。"""
-        await self._engine.dispose()
+        if self._owns_engine:
+            await self._engine.dispose()
 
     @property
     def enabled(self) -> bool:
@@ -550,37 +552,16 @@ def _expired(value: datetime | None) -> bool:
     return _to_utc(value) <= datetime.now(UTC)
 
 
-def _build_engine(database_url: str | None) -> AsyncEngine:
-    """按 DSN 有无构造异步 engine：无 → SQLite memory；有 → Postgres（psycopg 异步驱动）。
-
-    WHY StaticPool + check_same_thread=False：`:memory:` 与连接一一对应，换连接即
-    「换库」；固定单连接保证 dev 单进程语义一致（与 sessions 表同款先例）。
-    """
-    if database_url is None:
-        return create_async_engine(
-            "sqlite+aiosqlite:///:memory:",
-            poolclass=StaticPool,
-            connect_args={"check_same_thread": False},
-        )
-    url = database_url
-    if url.startswith("postgresql://"):
-        url = url.replace("postgresql://", "postgresql+psycopg://", 1)
-    elif url.startswith("postgres://"):
-        url = url.replace("postgres://", "postgresql+psycopg://", 1)
-    return create_async_engine(url)
-
-
 def build_lark_binding_repository(
     cipher: LarkTokenCipher | None,
     database_url: str | None = None,
     *,
     refresh_skew_s: int = 300,
+    engine: AsyncEngine | None = None,
 ) -> SQLAlchemyLarkBindingRepository:
     """统一构造绑定仓库（镜像 `build_session_repository` 的 DSN 裁决）。"""
     return SQLAlchemyLarkBindingRepository(
-        cipher,
-        database_url,
-        refresh_skew_s=refresh_skew_s,
+        cipher, database_url, refresh_skew_s=refresh_skew_s, engine=engine
     )
 
 
