@@ -2578,6 +2578,7 @@ dependencies = [
     { name = "langgraph-prebuilt" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic-settings" },
+    { name = "pyjwt" },
     { name = "rank-bm25" },
     { name = "sqlalchemy", extra = ["asyncio"] },
 ]
@@ -2609,6 +2610,7 @@ requires-dist = [
     { name = "langgraph-prebuilt", specifier = ">=1.1.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.4" },
     { name = "pydantic-settings", specifier = ">=2.14.2" },
+    { name = "pyjwt", specifier = ">=2.13.0" },
     { name = "rank-bm25", specifier = ">=0.2.2" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0" },
 ]

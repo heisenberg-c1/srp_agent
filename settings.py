@@ -41,6 +41,11 @@ class RuntimeSettings(BaseSettings):
     llm_base_url: str | None = None  # 覆盖预设
     llm_model: str | None = None  # 覆盖预设
 
+    # —— 认证
+    jwt_secret: SecretStr = Field(default_factory=lambda: SecretStr(""))
+    jwt_ttl_minutes: int = Field(default=43200, ge=1)
+
+
     # —— FastAPI 服务端口 ——
     api_host: str = "0.0.0.0"  # noqa: S104  # 开发默认监听全部接口，部署时按需收紧
     api_port: int = 8000
