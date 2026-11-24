@@ -17,18 +17,17 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, Query
 
 from app.deps import get_event_repository
 from app.models import RecentLogsResponse, TraceEventsResponse
-from app.routes.sessions import require_user_id
+from app.security import CurrentUserDep
 from shared.events_store import EventRepository
 from shared.logging import current_trace_id
 
 router = APIRouter(tags=["logs"])
 
 RepositoryDep = Annotated[EventRepository, Depends(get_event_repository)]
-UserHeader = Annotated[str | None, Header()]
 
 # 本次查询自身最多贡献 2 条事件（received + finished），多取 2 条再剔除即可凑满 limit。
 _SELF_EVENT_OVERHEAD = 2
@@ -37,7 +36,7 @@ _SELF_EVENT_OVERHEAD = 2
 @router.get("/logs/recent", response_model=RecentLogsResponse)
 async def recent_logs(
     repository: RepositoryDep,
-    x_user_id: UserHeader = None,
+    user: CurrentUserDep,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> RecentLogsResponse:
     """最近交互事件（按时间降序，仅本人）：前端联调排查问题用，不做前端主链路。
@@ -45,7 +44,7 @@ async def recent_logs(
     排除本次查询自身的 trace（见模块 docstring）：多取 `_SELF_EVENT_OVERHEAD` 条后剔除，
     保证调用方仍能拿到接近 `limit` 条业务事件。
     """
-    user_id = require_user_id(x_user_id)
+    user_id = user.user_id
     own_trace = current_trace_id()
     fetched = await repository.recent(user_id=user_id, limit=limit + _SELF_EVENT_OVERHEAD)
     events = [e for e in fetched if e.trace_id != own_trace][:limit]

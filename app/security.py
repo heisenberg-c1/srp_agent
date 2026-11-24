@@ -10,7 +10,7 @@ WHY 匿名 JWT 而非账号体系 / 飞书 OAuth：本项目的部署形态是�
 
 from __future__ import annotations
 
-# import logging
+import logging
 import secrets
 from datetime import datetime, UTC, timedelta
 from typing import Annotated, Any, Final
@@ -23,8 +23,7 @@ from pydantic import BaseModel
 
 from app.errors import AUTH_IDENTITY_REQUIRED, AUTH_TOKEN_EXPIRED, AUTH_TOKEN_INVALID, APIError
 from settings import get_settings
-
-# logger = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 ALGORITHM: Final = "HS256"
 TOKEN_TYPE_ACCESS: Final = "access"
@@ -55,8 +54,7 @@ def ensure_jwt_configured() -> None:
 
     if not _ephemeral_warned:
         _ephemeral_warned = True
-        # logger.warning()
-        #TODO: 这里应该使用shared中的日志根
+        logger.warning("JWT_SECRET 未配置，使用进程内随机密钥")
 
 def _secret() -> str:
     configured = get_settings().jwt_secret.get_secret_value().strip()

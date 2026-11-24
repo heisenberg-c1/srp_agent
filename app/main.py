@@ -33,7 +33,8 @@ from app.a2a import routes as a2a
 from app.errors import register_exception_handlers
 from app.metrics import MetricsRegistry
 from app.request_context import REQUEST_ID_HEADER_OUT, RequestContextMiddleware
-from app.routes import chat, health, logs, metrics, sessions
+from app.routes import auth, chat, health, logs, metrics, sessions
+from app.security import ensure_jwt_configured
 from settings import get_settings
 from shared.db import dispose_all, get_no_pool_engine
 from shared.events_sink import EventStoreSink, build_event_sink
@@ -50,7 +51,7 @@ from shared.logging import (
 ensure_selector_event_loop()
 
 # 允许外部携带/读取的关联头：CORS 下不回 expose，前端就拿不到 trace_id 去对日志。
-_REQUEST_ID_HEADERS = ["X-Request-Id", "X-User-Id"]
+_REQUEST_ID_HEADERS = ["X-Request-Id"]
 
 
 def create_app(
@@ -64,7 +65,7 @@ def create_app(
     `runtime` / `event_repository` 供测试注入（fake 组合根 / 隔离库）；
     生产传 None 由本函数按 DSN 装配事件存储、由 lifespan 装配 runtime。
     """
-
+    ensure_jwt_configured()
     settings = get_settings()
     # 事件存储装配（进程级单例）：按 DSN 裁决 dev=SQLite memory / prod=Postgres。
     # 仓库在此（而非 lifespan）构造并挂到 app.state：路由（读）与 sink（写）必须共享
@@ -125,7 +126,7 @@ def create_app(
         allow_origins=settings.cors_origins,
         allow_credentials=False,
         allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-        allow_headers=[*_REQUEST_ID_HEADERS, "Content-Type"],
+        allow_headers=[*_REQUEST_ID_HEADERS,"Authorization" ,"Content-Type"],
         # 不回 expose_headers，浏览器侧 JS 读不到 X-Request-Id → 前端报错时无法提供 trace_id。
         expose_headers=[REQUEST_ID_HEADER_OUT],
     )
@@ -134,6 +135,7 @@ def create_app(
     app.add_middleware(RequestContextMiddleware)
     register_exception_handlers(app)
     app.include_router(health.router)
+    app.include_router(auth.router, prefix="/api/v1")
     app.include_router(sessions.router, prefix="/api/v1")
     app.include_router(chat.router, prefix="/api/v1")
     app.include_router(logs.router, prefix="/api/v1")

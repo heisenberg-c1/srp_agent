@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, Header, UploadFile
+from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import StreamingResponse
 
 from agent.errors import SessionError
@@ -42,7 +42,7 @@ from app.request_context import (
     finish_turn,
     turn_context,
 )
-from app.routes.sessions import require_user_id
+from app.security import CurrentUserDep
 from app.sse import sse_frame
 from shared.logging import log_answer_generated
 
@@ -51,7 +51,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["interactions"])
 
 RuntimeDep = Annotated[AgentRuntime, Depends(get_runtime)]
-UserHeader = Annotated[str | None, Header()]
 
 # —— 错误码常量（asr.* 命名空间）——
 ASR_AUDIO_OR_TRANSCRIPT_REQUIRED = "asr.audio_or_transcript_required"  # 400：两者皆缺
@@ -140,10 +139,10 @@ def _log_answer(result: InteractionResult, *, duration_ms: int) -> None:
 async def text_interaction(
     body: TextInteractionRequest,
     runtime: RuntimeDep,
-    x_user_id: UserHeader = None,
+    user: CurrentUserDep
 ) -> InteractionResult:
     """文本交互（非流式）：返回 InteractionResult（联调/调试用）。"""
-    user_id = require_user_id(x_user_id)
+    user_id = user.user_id
     session_id = await _resolve_session(runtime, user_id, body.session_id)
     started = time.perf_counter()
     with turn_context(session_id=session_id, user_id=user_id):
@@ -174,10 +173,10 @@ async def text_interaction(
 async def text_stream(
     body: TextInteractionRequest,
     runtime: RuntimeDep,
-    x_user_id: UserHeader = None,
+    user: CurrentUserDep
 ) -> StreamingResponse:
     """文本交互（SSE 流式，前端主接口）。"""
-    user_id = require_user_id(x_user_id)
+    user_id = user.user_id
     session_id = await _resolve_session(runtime, user_id, body.session_id)
     created = body.session_id is None
     return _sse_response(
@@ -280,13 +279,13 @@ async def _resolve_input(
 @router.post("/interactions/voice", response_model=InteractionResult)
 async def voice_interaction(
     runtime: RuntimeDep,
-    x_user_id: UserHeader = None,
+    user: CurrentUserDep,
     audio: Annotated[UploadFile | None, File()] = None,
     transcript: Annotated[str | None, Form()] = None,
     session_id: Annotated[str | None, Form()] = None,
 ) -> InteractionResult:
     """语音交互（非流式，multipart）：ASR 转写 → Agent，返回 InteractionResult。"""
-    user_id = require_user_id(x_user_id)
+    user_id = user.user_id
     sid = await _resolve_session(runtime, user_id, session_id)
     started = time.perf_counter()
     with turn_context(session_id=sid, user_id=user_id):
@@ -317,14 +316,14 @@ async def voice_interaction(
 @router.post("/interactions/voice/stream")
 async def voice_stream(
     runtime: RuntimeDep,
-    x_user_id: UserHeader = None,
+    user: CurrentUserDep,
     audio: Annotated[UploadFile | None, File()] = None,
     transcript: Annotated[str | None, Form()] = None,
     session_id: Annotated[str | None, Form()] = None,
 ) -> StreamingResponse:
     """语音交互（SSE 流式）：ASR 在流内（流首发 listening 提示「识别中」），
     随后 status/tool/done 事件与文本流式完全一致（共用 `_sse_response`）。"""
-    user_id = require_user_id(x_user_id)
+    user_id = user.user_id
     sid = await _resolve_session(runtime, user_id, session_id)
     # 格式前置校验（不读 body）：非 PCM → 415 fail-fast，流开始后不再产生 4xx。
     _validate_voice_upload(audio, transcript)

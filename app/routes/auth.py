@@ -7,6 +7,7 @@ WHY 只有"匿名"一种入口：单机演示形态下没有账号体系，前�
 """
 
 from __future__ import annotations
+import logging
 
 from fastapi import APIRouter
 from pydantic import BaseModel
@@ -14,6 +15,7 @@ from pydantic import BaseModel
 from app.security import CurrentUserDep, create_access_token, new_anonymous_user_id
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+logger = logging.getLogger(__name__)
 
 class AnonymousTokenResponse(BaseModel):
     ok: bool = True
@@ -27,6 +29,7 @@ async def issue_anonymous_token():
     """签发匿名访问令牌（无请求体、无凭据）"""
     user_id = new_anonymous_user_id()
     token, expires_in = create_access_token(user_id)
+    logger.info("签发匿名令牌 user_id=%s", user_id)
     return AnonymousTokenResponse(
         access_token=token,
         expires_in=expires_in,

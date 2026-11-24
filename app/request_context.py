@@ -13,6 +13,7 @@ WHY 独立模块（而非塞进 `app/main.py`）：两件事同属「请求作�
 from __future__ import annotations
 
 import logging
+from app.security import decode_token
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -36,7 +37,7 @@ logger = logging.getLogger(EVENT_LOGGER_NAME)
 # 关联 id 的请求头（响应回写同名头：调用方可直接拿 trace_id 去 grep 全链路日志）。
 REQUEST_ID_HEADER: Final = "x-request-id"
 REQUEST_ID_HEADER_OUT: Final = "X-Request-Id"
-USER_ID_HEADER: Final = "x-user-id"
+# USER_ID_HEADER: Final = "x-user-id"
 
 # trace_id 前缀：一眼区分「调用方传入」与「服务端生成」（排查时不必翻文档）。
 TRACE_ID_PREFIX: Final = "req_"
@@ -181,7 +182,8 @@ class RequestContextMiddleware:
             # 会话头是可选扩展（存在则先绑上，让 received 事件也带会话维度）；
             # 权威会话 id 仍由路由层解析后经 `bind_resolved_session` 覆盖。
             session_id=holder.session_id,
-            user_id=headers.get(USER_ID_HEADER) or current_user_id(),
+            # user_id=headers.get(USER_ID_HEADER) or current_user_id(),
+            user_id=_verified_user_id(headers.get("authorization")) or current_user_id()
         )
         holder_token = _session_holder.set(holder)
         started = time.perf_counter()
@@ -246,6 +248,13 @@ def _header_map(scope: dict[str, Any]) -> dict[str, str]:
             headers[name] = value.decode("latin-1")
     return headers
 
+def _verified_user_id(authorization: str | None) -> str | None:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        return None
+    try:
+        return str(decode_token(authorization.split(" ", 1)[1].strip())["sub"])
+    except Exception:
+        return None
 
 __all__ = [
     "CODE_STREAM_ERROR",
@@ -260,7 +269,6 @@ __all__ = [
     "STATUS_COMPLETED",
     "STATUS_ERROR",
     "TRACE_ID_PREFIX",
-    "USER_ID_HEADER",
     "RequestContextMiddleware",
     "bind_resolved_session",
     "elapsed_ms",
