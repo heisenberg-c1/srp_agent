@@ -1,7 +1,7 @@
 """FastAPI 层交互接口离线测试（fake LLM 注入，ASGITransport 直测）。
 
 覆盖：text 非流式 / SSE 流式（帧序列 + done.phase 适配）、澄清流、会话归属 404、
-X-User-Id 401、422 校验、voice transcript 降级路径、非 PCM 415。
+缺 token 401、422 校验、voice transcript 降级路径、非 PCM 415。
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from httpx import ASGITransport, AsyncClient
 from agent.intent.models import Intent, IntentResult
 from agent.response.models import ClarifyResult
 from tests.conftest import (
+    bearer_headers,
     chat_turn_messages,
     fake_structured_message,
     make_fake_tool,
@@ -22,7 +23,6 @@ from tests.conftest import (
     understand_message,
 )
 
-HEADERS = {"X-User-Id": "demo-user"}
 CHAT_URL = "/api/v1/interactions/text"
 STREAM_URL = "/api/v1/interactions/text/stream"
 VOICE_URL = "/api/v1/interactions/voice"
@@ -48,7 +48,7 @@ async def _client(app: Any) -> AsyncClient:
 
 
 async def _create_session(client: AsyncClient, user_id: str = "demo-user") -> str:
-    resp = await client.post("/api/v1/sessions", headers={"X-User-Id": user_id})
+    resp = await client.post("/api/v1/sessions", headers=bearer_headers(user_id))
     assert resp.status_code == 201
     return resp.json()["session_id"]
 
@@ -61,7 +61,7 @@ async def test_chat_text_ok(api_app_factory: Any) -> None:
     app, runtime = await api_app_factory(chat_turn_messages(Intent.CHAT, "你好！"))
     try:
         async with await _client(app) as client:
-            resp = await client.post(CHAT_URL, headers=HEADERS, json={"text": "你好"})
+            resp = await client.post(CHAT_URL, headers=bearer_headers(), json={"text": "你好"})
         assert resp.status_code == 200
         body = resp.json()
         assert body["ok"] is True
@@ -83,7 +83,7 @@ async def test_chat_text_with_session(api_app_factory: Any) -> None:
         async with await _client(app) as client:
             session_id = await _create_session(client)
             resp = await client.post(
-                CHAT_URL, headers=HEADERS, json={"session_id": session_id, "text": "你好"}
+                CHAT_URL, headers=bearer_headers(), json={"session_id": session_id, "text": "你好"}
             )
         assert resp.status_code == 200
         assert resp.json()["session_id"] == session_id
@@ -97,7 +97,9 @@ async def test_chat_text_session_not_found(api_app_factory: Any) -> None:
     try:
         async with await _client(app) as client:
             resp = await client.post(
-                CHAT_URL, headers=HEADERS, json={"session_id": "no-such-session", "text": "你好"}
+                CHAT_URL,
+                headers=bearer_headers(),
+                json={"session_id": "no-such-session", "text": "你好"},
             )
         assert resp.status_code == 404
         assert resp.json()["error"]["code"] == "session_error.not_found"
@@ -111,7 +113,7 @@ async def test_chat_text_invalid_session_id(api_app_factory: Any) -> None:
     try:
         async with await _client(app) as client:
             resp = await client.post(
-                CHAT_URL, headers=HEADERS, json={"session_id": "a.b", "text": "你好"}
+                CHAT_URL, headers=bearer_headers(), json={"session_id": "a.b", "text": "你好"}
             )
         assert resp.status_code == 400
         assert resp.json()["error"]["code"] == "session_error.invalid_id"
@@ -127,7 +129,7 @@ async def test_chat_text_cross_user_not_found(api_app_factory: Any) -> None:
             session_id = await _create_session(client, user_id="alice")
             resp = await client.post(
                 CHAT_URL,
-                headers={"X-User-Id": "bob"},
+                headers=bearer_headers("bob"),
                 json={"session_id": session_id, "text": "你好"},
             )
         assert resp.status_code == 404
@@ -136,8 +138,8 @@ async def test_chat_text_cross_user_not_found(api_app_factory: Any) -> None:
         await runtime.aclose()
 
 
-async def test_chat_text_missing_user_id(api_app_factory: Any) -> None:
-    """缺 X-User-Id → 401 auth.identity_required。"""
+async def test_chat_text_missing_token(api_app_factory: Any) -> None:
+    """缺 Authorization → 401 auth.identity_required。"""
     app, runtime = await api_app_factory(chat_turn_messages(Intent.CHAT, "你好！"))
     try:
         async with await _client(app) as client:
@@ -153,9 +155,11 @@ async def test_chat_text_validation_422(api_app_factory: Any) -> None:
     app, runtime = await api_app_factory(chat_turn_messages(Intent.CHAT, "你好！"))
     try:
         async with await _client(app) as client:
-            empty = await client.post(CHAT_URL, headers=HEADERS, json={"text": ""})
-            missing = await client.post(CHAT_URL, headers=HEADERS, json={})
-            too_long = await client.post(CHAT_URL, headers=HEADERS, json={"text": "x" * 8001})
+            empty = await client.post(CHAT_URL, headers=bearer_headers(), json={"text": ""})
+            missing = await client.post(CHAT_URL, headers=bearer_headers(), json={})
+            too_long = await client.post(
+                CHAT_URL, headers=bearer_headers(), json={"text": "x" * 8001}
+            )
         assert empty.status_code == 422
         assert missing.status_code == 422
         assert too_long.status_code == 422
@@ -176,7 +180,9 @@ async def test_chat_text_clarify_phase(api_app_factory: Any) -> None:
     app, runtime = await api_app_factory(messages)
     try:
         async with await _client(app) as client:
-            resp = await client.post(CHAT_URL, headers=HEADERS, json={"text": "就是那个你懂的"})
+            resp = await client.post(
+                CHAT_URL, headers=bearer_headers(), json={"text": "就是那个你懂的"}
+            )
         assert resp.status_code == 200  # 反问仍是 HTTP 200
         body = resp.json()
         assert body["phase"] == "clarify"
@@ -195,7 +201,7 @@ async def test_chat_text_stream_frames(api_app_factory: Any) -> None:
     app, runtime = await api_app_factory(chat_turn_messages(Intent.CHAT, "你好！"))
     try:
         async with await _client(app) as client:
-            resp = await client.post(STREAM_URL, headers=HEADERS, json={"text": "你好"})
+            resp = await client.post(STREAM_URL, headers=bearer_headers(), json={"text": "你好"})
         assert resp.status_code == 200
         assert resp.headers["content-type"].startswith("text/event-stream")
         frames = parse_sse(resp.text)
@@ -217,7 +223,7 @@ async def test_chat_text_stream_emits_answer_tokens(api_app_factory: Any) -> Non
     app, runtime = await api_app_factory(chat_turn_messages(Intent.CHAT, "你好 世界！"))
     try:
         async with await _client(app) as client:
-            resp = await client.post(STREAM_URL, headers=HEADERS, json={"text": "你好"})
+            resp = await client.post(STREAM_URL, headers=bearer_headers(), json={"text": "你好"})
         assert resp.status_code == 200
         frames = parse_sse(resp.text)
         tokens = [data["delta"] for ev, data in frames if ev == "token"]
@@ -238,7 +244,9 @@ async def test_chat_stream_tool_answer_emits_tokens(api_app_factory: Any) -> Non
     app, runtime = await api_app_factory(messages, tools=[make_fake_tool("calc", content="14:30")])
     try:
         async with await _client(app) as client:
-            resp = await client.post(STREAM_URL, headers=HEADERS, json={"text": "现在几点了"})
+            resp = await client.post(
+                STREAM_URL, headers=bearer_headers(), json={"text": "现在几点了"}
+            )
         assert resp.status_code == 200
         frames = parse_sse(resp.text)
         # 工具调用过程帧仍在（tool 事件），终答随后以 token 增量下发。
@@ -265,7 +273,9 @@ async def test_chat_text_stream_clarify_done(api_app_factory: Any) -> None:
     app, runtime = await api_app_factory(messages)
     try:
         async with await _client(app) as client:
-            resp = await client.post(STREAM_URL, headers=HEADERS, json={"text": "帮我看看"})
+            resp = await client.post(
+                STREAM_URL, headers=bearer_headers(), json={"text": "帮我看看"}
+            )
         assert resp.status_code == 200
         frames = parse_sse(resp.text)
         assert frames[-1][0] == "done"
@@ -282,7 +292,7 @@ async def test_chat_stream_session_not_found_fail_fast(api_app_factory: Any) -> 
         async with await _client(app) as client:
             resp = await client.post(
                 STREAM_URL,
-                headers=HEADERS,
+                headers=bearer_headers(),
                 json={"session_id": "no-such-session", "text": "你好"},
             )
         assert resp.status_code == 404
@@ -302,7 +312,7 @@ async def test_voice_transcript_non_stream(api_app_factory: Any) -> None:
         async with await _client(app) as client:
             resp = await client.post(
                 VOICE_URL,
-                headers=HEADERS,
+                headers=bearer_headers(),
                 data={"transcript": "现在几点了"},
             )
         assert resp.status_code == 200
@@ -322,7 +332,7 @@ async def test_voice_stream_transcript(api_app_factory: Any) -> None:
     try:
         async with await _client(app) as client:
             resp = await client.post(
-                VOICE_STREAM_URL, headers=HEADERS, data={"transcript": "现在几点了"}
+                VOICE_STREAM_URL, headers=bearer_headers(), data={"transcript": "现在几点了"}
             )
         assert resp.status_code == 200
         frames = parse_sse(resp.text)
@@ -347,7 +357,7 @@ async def test_voice_unsupported_format_415(api_app_factory: Any) -> None:
         async with await _client(app) as client:
             resp = await client.post(
                 VOICE_URL,
-                headers=HEADERS,
+                headers=bearer_headers(),
                 files={"audio": ("speech.wav", b"RIFF....", "audio/wav")},
             )
         assert resp.status_code == 415
@@ -363,7 +373,7 @@ async def test_voice_stream_unsupported_format_415(api_app_factory: Any) -> None
         async with await _client(app) as client:
             resp = await client.post(
                 VOICE_STREAM_URL,
-                headers=HEADERS,
+                headers=bearer_headers(),
                 files={"audio": ("speech.wav", b"RIFF....", "audio/wav")},
             )
         assert resp.status_code == 415
@@ -377,7 +387,7 @@ async def test_voice_missing_audio_and_transcript(api_app_factory: Any) -> None:
     app, runtime = await api_app_factory(chat_turn_messages(Intent.CHAT, "你好！"))
     try:
         async with await _client(app) as client:
-            resp = await client.post(VOICE_URL, headers=HEADERS)
+            resp = await client.post(VOICE_URL, headers=bearer_headers())
         assert resp.status_code == 400
         assert resp.json()["error"]["code"] == "asr.audio_or_transcript_required"
     finally:

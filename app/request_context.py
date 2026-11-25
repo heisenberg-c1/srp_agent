@@ -6,14 +6,17 @@ WHY 独立模块（而非塞进 `app/main.py`）：两件事同属「请求作�
 使结构化事件能按会话/用户聚合。二者被「路由层」与「中间件」共用，放 app 层可避免
 `shared/logging.py` 依赖 ASGI（底座必须能被纯 stdlib 环境 import）。
 
-安全口径：`X-Request-Id` / `X-User-Id` 都是**外部输入**，只做净化后用于日志关联与回写，
-绝不参与鉴权判定（鉴权仍由 `require_user_id` + `SessionManager.resolve` 承担）。
+安全口径（06 章）：日志里的 `user_id` **只取自已验签的 `Authorization: Bearer <jwt>`**
+（`_verified_user_id` 解签后取 `sub`），绝不采信 `X-User-Id` 这类客户端自报字段 ——
+否则审计日志可被伪造，出事后按用户聚合会直接指向受害者。鉴权本身由
+`app.security.get_current_user` + `SessionManager.resolve` 承担，本模块只负责「日志带对维度」。
+
+`X-Request-Id` 仍是纯关联标识（不参与鉴权），仅做净化后用于日志串联与响应回写。
 """
 
 from __future__ import annotations
 
 import logging
-from app.security import decode_token
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -22,6 +25,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 from uuid import uuid4
 
+from app.security import decode_token
 from shared.logging import (
     EVENT_LOGGER_NAME,
     bind_context,
@@ -71,9 +75,13 @@ _session_holder: ContextVar[_SessionHolder | None] = ContextVar("srp_session_hol
 class _SessionHolder:
     """可变容器：让「路由解析出的会话 id」回传到中间件的收尾事件。
 
-    WHY 容器而非直接再绑一次 ContextVar：**asyncio 的 Context 是任务局部的** —— 路由
-    在请求任务里 set 的值不会回传给中间件（中间件在外层等待，看到的是自己的 Context）。
-    而容器对象是共享引用，路由往里写、中间件随后读，不受 Context 隔离影响。
+    WHY 容器而非直接再绑一次 ContextVar：值通道（`shared.logging` 的 `_session_id`）
+    的传播依赖「同 Task 同 Context」——`async def` 路由下确实能回传，但 `def` 路由走
+    线程池（复制 Context）、或中间件链上出现任何 task 边界时会静默断掉（实测：
+    `def` 路由里 set 的值，中间件读到的仍是自己入口 bind 的旧值）。
+
+    容器是**共享对象引用**：即使 Context 被复制，复制出来的是同一个对象，路由往里写、
+    中间件随后读，不受 Context 隔离影响。故收尾事件取 holder、不赌传播语义。
     """
 
     session_id: str | None = None
@@ -115,13 +123,18 @@ def finish_turn(
 
     WHY 共用函数而非各自拼字段：`trace_id`/`duration_ms`/`status` 三个键必须同名同义，
     否则「同一轮交互在事件表里两条记录、字段对不上」，聚合统计直接失效。
+
+    WHY 必须 `**fields` 展开而不是 `fields=fields`：`log_request_finished` 的签名是
+    `**fields`，多包一层会让整批字段落进 `fields["fields"]` 子字典 —— 事件表里
+    `session_id`/`source` 全变成 NULL（而 ContextVar 回退会「碰巧」补上 session_id，
+    把问题藏成「只在 `def` 路由/跨 task 时才丢」的偶发故障）。
     """
     log_request_finished(
         logger,
         status=status,
         duration_ms=duration_ms,
         code=code,
-        fields=fields,
+        **fields,
     )
 
 
@@ -155,8 +168,10 @@ class RequestContextMiddleware:
 
     行为：
     - 请求头 `X-Request-Id` 有值 → 清洗后沿用（跨服务/前端串联）；否则服务端生成；
-    - 绑定 `trace_id` + `X-User-Id`；会话维度由路由层解析后经 `bind_resolved_session`
-      写进 scope 里的会话容器，收尾事件据此带上 `session_id`；
+    - 绑定 `trace_id` + **已验签的** `user_id`（解 `Authorization` 头；解不出则留空，
+      401 由路由依赖决定，本层不拦截）；会话维度分两级：`X-Session-Id` 只作
+      `request.received` 的线索，`request.finished` 只认路由经 `bind_resolved_session`
+      写入的权威值（未解析则为空，不采信客户端自报）；
     - 记 `request.received`（method/path/source，**不含请求体**）；
     - 响应回写 `X-Request-Id`；
     - 请求结束（含异常）后记 `request.finished`（状态码 + 端到端耗时 + 会话）并复位上下文。
@@ -173,17 +188,18 @@ class RequestContextMiddleware:
 
         headers = _header_map(scope)
         trace_id = headers.get(REQUEST_ID_HEADER) or new_trace_id()
-        # 会话容器：先按可选 `X-Session-Id` 头预置，随后由路由层写入权威会话 id
-        # （auto-create 场景只有路由知道真实 session_id）。
+        # 会话容器：`X-Session-Id` 只是**客户端自报的线索**（用于让 `request.received`
+        # 先带上会话维度，方便把入口事件和后续链路对上）；权威会话 id 由路由解析后经
+        # `bind_resolved_session` 覆盖，并置 `resolved=True`。
         holder = _SessionHolder(session_id=headers.get("x-session-id"))
         scope[SESSION_HOLDER_KEY] = holder
         tokens = bind_context(
             trace_id=trace_id,
-            # 会话头是可选扩展（存在则先绑上，让 received 事件也带会话维度）；
-            # 权威会话 id 仍由路由层解析后经 `bind_resolved_session` 覆盖。
-            session_id=holder.session_id,
-            # user_id=headers.get(USER_ID_HEADER) or current_user_id(),
-            user_id=_verified_user_id(headers.get("authorization")) or current_user_id()
+            # WHY 不预绑客户端头：`log_event` 在显式参数为 None 时会**回退读 ContextVar**，
+            # 预绑会让自报值顺着回退漏进 `request.finished`（收尾事件只认权威值）。
+            # 入口事件需要线索时由 `log_event(session_id=...)` 显式传入，不占这个通道。
+            session_id=None,
+            user_id=_verified_user_id(headers.get("authorization")) or current_user_id(),
         )
         holder_token = _session_holder.set(holder)
         started = time.perf_counter()
@@ -193,7 +209,9 @@ class RequestContextMiddleware:
                 logger,
                 "request.received",
                 status="received",
-                session_id=holder.session_id,  # 有头就带上；无头时由收尾事件补全
+                # 仅作线索：客户端自报的会话 id 让入口事件也能先归到会话；
+                # 它**不会**进入 `request.finished`（那里只认路由解析出的权威值）。
+                session_id=holder.session_id,
                 fields={
                     FIELD_METHOD: scope.get("method"),
                     FIELD_PATH: scope.get("path"),
@@ -208,8 +226,10 @@ class RequestContextMiddleware:
                 status=STATUS_COMPLETED if ok else STATUS_ERROR,
                 duration_ms=elapsed,
                 code=None if ok else f"status_{status_code}",
-                # 会话维度：路由解析后写入容器，此处显式带上（ContextVar 在任务间不回传）。
-                session_id=holder.session_id,
+                # 会话维度只认**路由解析出的权威值**（`resolved=True` 才会被写入）：
+                # `X-Session-Id` 是客户端自报的，未解析就采信等于让收尾事件可被伪造，
+                # 「按会话聚合」会掺进不存在的会话。
+                session_id=holder.session_id if holder.resolved else None,
                 **{
                     FIELD_STATUS_CODE: status_code,
                     FIELD_METHOD: scope.get("method"),
@@ -249,6 +269,18 @@ def _header_map(scope: dict[str, Any]) -> dict[str, str]:
     return headers
 
 def _verified_user_id(authorization: str | None) -> str | None:
+    """从 `Authorization: Bearer <jwt>` 解出**已验签**的 `user_id`；解不出返回 None。
+
+    WHY 在中间件里解一次而不是等路由回传：`request.received` 在路由之前就打，只有入口
+    就能确定的信息才来得及；且 `/sessions`、`/logs/*`、`/auth/me` 等路由不走
+    `turn_context`，靠路由回传会漏掉这些请求的 user 维度。
+
+    WHY 不抛异常：本层只负责「日志带对维度」，真正的 401 由 `get_current_user` 决定 ——
+    在这里抛错会让错误信封都发不出去。代价是每请求多一次 HMAC（微秒级，纯 CPU 无 IO）。
+
+    WHY 用 `lower()` 比较 scheme：RFC 7235 规定认证方案大小写不敏感，而标准写法是
+    `Bearer`（首字母大写）—— 少这一次归一化会让「鉴权能过、日志却缺 user」，最难排查。
+    """
     if not authorization or not authorization.lower().startswith("bearer "):
         return None
     try:

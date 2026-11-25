@@ -1,6 +1,9 @@
 """FastAPI 层会话接口离线测试（httpx ASGITransport，不触发 lifespan）。
 
-覆盖：healthz、创建/列表/删除会话、X-User-Id 401、跨用户归属 404。
+覆盖：healthz、创建/列表/删除会话、缺 token 401、跨用户归属 404。
+
+身份口径（06 章）：所有受保护接口只认 `Authorization: Bearer <jwt>`，
+`X-User-Id` 这类客户端自报字段一律不参与鉴权 —— 因此本文件不再出现该头。
 """
 
 from __future__ import annotations
@@ -9,7 +12,7 @@ from typing import Any
 
 from httpx import ASGITransport, AsyncClient
 
-HEADERS = {"X-User-Id": "demo-user"}
+from tests.conftest import bearer_headers
 
 
 async def _client(app: Any) -> AsyncClient:
@@ -32,11 +35,11 @@ async def test_healthz(api_app_factory: Any) -> None:
 
 
 async def test_create_session(api_app_factory: Any) -> None:
-    """POST /api/v1/sessions：201 + ok 信封 + 服务端发号。"""
+    """POST /api/v1/sessions：201 + ok 信封 + 服务端发号 + 归属取自 token 的 sub。"""
     app, runtime = await api_app_factory([])
     try:
         async with await _client(app) as client:
-            resp = await client.post("/api/v1/sessions", headers=HEADERS)
+            resp = await client.post("/api/v1/sessions", headers=bearer_headers())
         assert resp.status_code == 201
         body = resp.json()
         assert body["ok"] is True
@@ -47,8 +50,8 @@ async def test_create_session(api_app_factory: Any) -> None:
         await runtime.aclose()
 
 
-async def test_create_session_missing_user_id(api_app_factory: Any) -> None:
-    """缺 X-User-Id → 401 auth.identity_required（错误信封）。"""
+async def test_create_session_missing_token(api_app_factory: Any) -> None:
+    """缺 Authorization → 401 auth.identity_required（错误信封）。"""
     app, runtime = await api_app_factory([])
     try:
         async with await _client(app) as client:
@@ -67,11 +70,11 @@ async def test_list_sessions(api_app_factory: Any) -> None:
     app, runtime = await api_app_factory([])
     try:
         async with await _client(app) as client:
-            created = await client.post("/api/v1/sessions", headers=HEADERS)
+            created = await client.post("/api/v1/sessions", headers=bearer_headers())
             first_id = created.json()["session_id"]
-            second = await client.post("/api/v1/sessions", headers=HEADERS)
+            second = await client.post("/api/v1/sessions", headers=bearer_headers())
             second_id = second.json()["session_id"]
-            resp = await client.get("/api/v1/sessions", headers=HEADERS)
+            resp = await client.get("/api/v1/sessions", headers=bearer_headers())
         assert resp.status_code == 200
         sessions = resp.json()["sessions"]
         assert len(sessions) == 2
@@ -88,8 +91,8 @@ async def test_list_sessions_isolated_by_user(api_app_factory: Any) -> None:
     app, runtime = await api_app_factory([])
     try:
         async with await _client(app) as client:
-            await client.post("/api/v1/sessions", headers={"X-User-Id": "alice"})
-            resp = await client.get("/api/v1/sessions", headers={"X-User-Id": "bob"})
+            await client.post("/api/v1/sessions", headers=bearer_headers("alice"))
+            resp = await client.get("/api/v1/sessions", headers=bearer_headers("bob"))
         assert resp.status_code == 200
         assert resp.json()["sessions"] == []
     finally:
@@ -101,11 +104,13 @@ async def test_delete_session(api_app_factory: Any) -> None:
     app, runtime = await api_app_factory([])
     try:
         async with await _client(app) as client:
-            created = await client.post("/api/v1/sessions", headers=HEADERS)
+            created = await client.post("/api/v1/sessions", headers=bearer_headers())
             session_id = created.json()["session_id"]
-            resp = await client.delete(f"/api/v1/sessions/{session_id}", headers=HEADERS)
+            resp = await client.delete(f"/api/v1/sessions/{session_id}", headers=bearer_headers())
             assert resp.status_code == 204
-            again = await client.delete(f"/api/v1/sessions/{session_id}", headers=HEADERS)
+            again = await client.delete(
+                f"/api/v1/sessions/{session_id}", headers=bearer_headers()
+            )
         assert again.status_code == 404
         assert again.json()["error"]["code"] == "session_error.not_found"
     finally:
@@ -117,10 +122,10 @@ async def test_delete_session_cross_user_not_found(api_app_factory: Any) -> None
     app, runtime = await api_app_factory([])
     try:
         async with await _client(app) as client:
-            created = await client.post("/api/v1/sessions", headers={"X-User-Id": "alice"})
+            created = await client.post("/api/v1/sessions", headers=bearer_headers("alice"))
             session_id = created.json()["session_id"]
             resp = await client.delete(
-                f"/api/v1/sessions/{session_id}", headers={"X-User-Id": "bob"}
+                f"/api/v1/sessions/{session_id}", headers=bearer_headers("bob")
             )
         assert resp.status_code == 404
         assert resp.json()["error"]["code"] == "session_error.not_found"

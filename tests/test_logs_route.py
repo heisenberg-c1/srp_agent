@@ -27,9 +27,8 @@ from shared.logging import (
     clear_context,
     subscribe_events,
 )
-from tests.conftest import chat_turn_messages, tool_call_messages
+from tests.conftest import bearer_headers, chat_turn_messages, tool_call_messages
 
-HEADERS = {"X-User-Id": "demo-user"}
 CHAT_URL = "/api/v1/interactions/text"
 LOGS_URL = "/api/v1/logs/recent"
 
@@ -90,7 +89,7 @@ async def _post_chat_and_wait(
     等待锚在**本次 trace** 上而不是事件条数：条数会被同一用例的其他请求（建会话、查接口）
     放大，是这类测试最初偶发失败的根因。
     """
-    headers = dict(HEADERS)
+    headers = dict(bearer_headers())
     if trace_id is not None:
         headers["X-Request-Id"] = trace_id
     if session_id is not None:
@@ -114,7 +113,7 @@ async def test_recent_returns_events_of_real_request(api_app_factory: Any) -> No
     try:
         async with _client(app) as client:
             trace_id = await _post_chat_and_wait(client, app)
-            logs = await client.get(LOGS_URL, headers=HEADERS)
+            logs = await client.get(LOGS_URL, headers=bearer_headers())
         assert logs.status_code == 200
     finally:
         await runtime.aclose()
@@ -148,7 +147,7 @@ async def test_all_events_after_received_carry_session(api_app_factory: Any) -> 
     _start_observability(app)
     try:
         async with _client(app) as client:
-            created = await client.post("/api/v1/sessions", headers=HEADERS)
+            created = await client.post("/api/v1/sessions", headers=bearer_headers())
             session_id = created.json()["session_id"]
             await _post_chat_and_wait(client, app, trace_id="req-sess", session_id=session_id)
             records = await _repository(app).list_by_trace(trace_id="req-sess")
@@ -172,7 +171,7 @@ async def test_trace_endpoint_returns_ordered_chain(api_app_factory: Any) -> Non
     try:
         async with _client(app) as client:
             trace_id = await _post_chat_and_wait(client, app, text="算一下", trace_id="req-trace")
-            trace = await client.get(f"/api/v1/logs/trace/{trace_id}", headers=HEADERS)
+            trace = await client.get(f"/api/v1/logs/trace/{trace_id}", headers=bearer_headers())
         assert trace.status_code == 200
     finally:
         await runtime.aclose()
@@ -191,7 +190,7 @@ async def test_trace_endpoint_unknown_id_is_empty(api_app_factory: Any) -> None:
     app, runtime = await api_app_factory([])
     try:
         async with _client(app) as client:
-            resp = await client.get("/api/v1/logs/trace/req_nonexistent", headers=HEADERS)
+            resp = await client.get("/api/v1/logs/trace/req_nonexistent", headers=bearer_headers())
         assert resp.status_code == 200
         assert resp.json()["events"] == []
     finally:
@@ -209,7 +208,7 @@ async def test_recent_excludes_its_own_query_trace(api_app_factory: Any) -> None
     try:
         async with _client(app) as client:
             await _post_chat_and_wait(client, app)
-            resp = await client.get(LOGS_URL, headers=HEADERS)
+            resp = await client.get(LOGS_URL, headers=bearer_headers())
         own_trace = resp.headers["X-Request-Id"]
     finally:
         await runtime.aclose()
@@ -225,16 +224,16 @@ async def test_recent_is_isolated_by_user(api_app_factory: Any) -> None:
     try:
         async with _client(app) as client:
             await _post_chat_and_wait(client, app)
-            mine = await client.get(LOGS_URL, headers=HEADERS)
-            others = await client.get(LOGS_URL, headers={"X-User-Id": "someone-else"})
+            mine = await client.get(LOGS_URL, headers=bearer_headers())
+            others = await client.get(LOGS_URL, headers=bearer_headers("someone-else"))
         assert mine.json()["events"], "自己的事件应可见"
         assert others.json()["events"] == [], "其他用户不得看到别人的事件"
     finally:
         await runtime.aclose()
 
 
-async def test_recent_requires_user_header(api_app_factory: Any) -> None:
-    """缺 `X-User-Id` → 401（与 sessions/chat 同一身份约定，防匿名枚举事件）。"""
+async def test_recent_requires_token(api_app_factory: Any) -> None:
+    """缺 `Authorization` → 401（与 sessions/chat 同一身份约定，防匿名枚举事件）。"""
     app, runtime = await api_app_factory([])
     try:
         async with _client(app) as client:
@@ -250,8 +249,8 @@ async def test_recent_limit_is_bounded(api_app_factory: Any) -> None:
     app, runtime = await api_app_factory([])
     try:
         async with _client(app) as client:
-            too_big = await client.get(LOGS_URL, headers=HEADERS, params={"limit": 999})
-            too_small = await client.get(LOGS_URL, headers=HEADERS, params={"limit": 0})
+            too_big = await client.get(LOGS_URL, headers=bearer_headers(), params={"limit": 999})
+            too_small = await client.get(LOGS_URL, headers=bearer_headers(), params={"limit": 0})
         assert too_big.status_code == 422
         assert too_small.status_code == 422
     finally:
@@ -265,7 +264,7 @@ async def test_recent_respects_limit(api_app_factory: Any) -> None:
     try:
         async with _client(app) as client:
             await _post_chat_and_wait(client, app)
-            limit_resp = await client.get(LOGS_URL, headers=HEADERS, params={"limit": 2})
+            limit_resp = await client.get(LOGS_URL, headers=bearer_headers(), params={"limit": 2})
         assert limit_resp.json()["limit"] == 2
         assert len(limit_resp.json()["events"]) == 2
     finally:
@@ -279,7 +278,7 @@ async def test_recent_orders_newest_first(api_app_factory: Any) -> None:
     try:
         async with _client(app) as client:
             await _post_chat_and_wait(client, app)
-            events = (await client.get(LOGS_URL, headers=HEADERS)).json()["events"]
+            events = (await client.get(LOGS_URL, headers=bearer_headers())).json()["events"]
         timestamps = [e["ts"] for e in events]
         assert timestamps == sorted(timestamps, reverse=True)
     finally:

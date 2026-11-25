@@ -548,3 +548,19 @@ def api_app_factory(api_runtime_factory: Callable[..., Any]) -> Callable[..., An
     for sink in sinks:
         unsubscribe_events(sink.send)
         asyncio.run(sink.aclose())
+
+
+def bearer_headers(user_id: str = "demo-user") -> dict[str, str]:
+    """构造一份**已验签**的身份头（06 章：身份只来自 `Authorization: Bearer`）。
+
+    WHY 不经过 `/api/v1/auth/anonymous`：匿名入口是**服务端发号**、不可指定 user_id，
+    而跨用户用例必须能精确指定身份。这里直接调签发函数造 token —— 与被测的验签逻辑
+    同源（同一份密钥、同一套声明），但省掉「先发号再读 sub」的一跳，用例更快更直白。
+
+    WHY 放 conftest 而非各测试文件各写一份：签发口径一旦分叉（有的带 `typ`、有的不带），
+    出现「某些用例能过、某些用例 401」的假故障，排查成本远高于一个共享函数。
+    """
+    from app.security import create_access_token
+
+    token, _ = create_access_token(user_id)
+    return {"Authorization": f"Bearer {token}"}

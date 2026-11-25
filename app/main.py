@@ -65,7 +65,6 @@ def create_app(
     `runtime` / `event_repository` 供测试注入（fake 组合根 / 隔离库）；
     生产传 None 由本函数按 DSN 装配事件存储、由 lifespan 装配 runtime。
     """
-    ensure_jwt_configured()
     settings = get_settings()
     # 事件存储装配（进程级单例）：按 DSN 裁决 dev=SQLite memory / prod=Postgres。
     # 仓库在此（而非 lifespan）构造并挂到 app.state：路由（读）与 sink（写）必须共享
@@ -109,6 +108,7 @@ def create_app(
 
     # 日志单点配置：service=api（事件按进程归属），格式/级别来自 LOG_* 环境项。
     configure_logging(LoggingConfig.from_settings(settings, service=ServiceName.API))
+    ensure_jwt_configured()
     app = FastAPI(
         title=settings.app_name,
         description="数字人 Agent 交互服务（MVP）：会话管理 + 文字/语音交互（SSE）",

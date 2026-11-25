@@ -41,8 +41,12 @@ class RuntimeSettings(BaseSettings):
     llm_base_url: str | None = None  # 覆盖预设
     llm_model: str | None = None  # 覆盖预设
 
-    # —— 认证
+    # —— 认证（单机演示：匿名 JWT；见 docs/project-notes/fastapi/06-认证与授权.md）——
+    # 密钥为空时：dev/test 用进程内随机密钥（重启即失效，仅限本机演示）；prod 启动直接失败。
+    # 注意：dev 下不配密钥 → 每次重启换密钥 → 旧 token 全失效 → 前端重取后身份变了
+    # （表现为「历史会话不见了」）。单机演示也建议在 .env 里写死一个。
     jwt_secret: SecretStr = Field(default_factory=lambda: SecretStr(""))
+    # TTL 默认 30 天：单令牌方案（无 refresh token），401 后由前端重新换发。
     jwt_ttl_minutes: int = Field(default=43200, ge=1)
 
 

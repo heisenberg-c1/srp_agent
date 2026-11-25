@@ -22,9 +22,9 @@ from agent.errors import SESSION_ERROR_NOT_FOUND, AgentError, SessionError
 logger = logging.getLogger(__name__)
 
 # —— 错误码常量 ——
-AUTH_IDENTITY_REQUIRED = "auth.identity_required"  # 401：缺少/非法 X-User-Id
-AUTH_TOKEN_INVALID = "auth.token_invalid"          # 401：签名错误 / 结构非法 / 类型不符
-AUTH_TOKEN_EXPIRED = "auth.token_expired"          # 401：已过期
+AUTH_IDENTITY_REQUIRED = "auth.identity_required"  # 401：缺少 Authorization 凭据
+AUTH_TOKEN_INVALID = "auth.token_invalid"  # noqa: S105  # 401：签名错误 / 结构非法 / 类型不符
+AUTH_TOKEN_EXPIRED = "auth.token_expired"  # noqa: S105  # 401：已过期
 INTERNAL_ERROR = "internal_error"  # 500 兜底：未预期异常（不向客户端泄露细节）
 
 
