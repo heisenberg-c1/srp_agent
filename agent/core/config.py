@@ -74,7 +74,18 @@ class LLMBehaviorConfig(BaseModel):
     # 单次请求耗时 60s+ 直接撞 `request_timeout` → 触发重试 → 单节点卡 120~180s。
     # 结构化输出正常只需 ~100-400 token，2048 留足余量同时把失控代价压到秒级。
     max_tokens: int | None = Field(default=_DEFAULT_STRUCTURED_MAX_TOKENS, ge=1)
-    request_timeout: float = 60.0
+    
+    # request_timeout: float = 60.0
+    connect_timeout: float = Field(default=5.0, gt=0.0)   # TCP+TLS 握手
+    read_timeout: float = Field(default=60.0, gt=0.0)     # inter-byte（保活也会重置，故只作兜底）
+    write_timeout: float = Field(default=10.0, gt=0.0)    # 发请求头/体
+    pool_timeout: float = Field(default=5.0, gt=0.0)      # 等空闲连接
+    # 块间隔（首块也走这道闸）：交给 langchain-openai 的 stream_chunk_timeout，
+    # 它按「解析后的 chunk」计时，SSE 保活骗不过它 —— 比 httpx read 更准。
+    stream_chunk_timeout: float = Field(default=30.0, gt=0.0)
+    # 单次调用总时长
+    total_timeout: float = Field(default=120.0, gt=0.0)
+
     max_retries: int = Field(default=2, ge=0)
     # langchain-openai >= 0.3 默认 method 是 json_schema，DeepSeek 会拒绝
     # function_calling 是 DeepSeek / Qwen / 任意兼容端点最广的公共能力。

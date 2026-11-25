@@ -46,6 +46,7 @@ LLM_ERROR_AUTH = "llm_error.auth"
 LLM_ERROR_CONSTRUCTION = "llm_error.construction"
 LLM_ERROR_REQUEST = "llm_error.request"
 LLM_ERROR_INVALID_OUTPUT = "llm_error.invalid_output"
+LLM_ERROR_TIMEOUT = "llm_error.timeout"  # 块间隔 / 总时长超限
 SESSION_ERROR_NOT_FOUND = "session_error.not_found"  # resolve 未命中（含跨用户访问）
 SESSION_ERROR_INVALID_ID = "session_error.invalid_id"
 SESSION_ERROR_INVALID_STATE = "session_error.invalid_state"  # 元数据记录损坏
@@ -57,6 +58,7 @@ __all__ = [
     "LLM_ERROR_CONSTRUCTION",
     "LLM_ERROR_INVALID_OUTPUT",
     "LLM_ERROR_REQUEST",
+    "LLM_ERROR_TIMEOUT",
     "SESSION_ERROR_INVALID_ID",
     "SESSION_ERROR_INVALID_STATE",
     "SESSION_ERROR_NOT_FOUND",
