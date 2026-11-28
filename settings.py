@@ -153,6 +153,18 @@ class RuntimeSettings(BaseSettings):
     # 未知值由 shared.logging 回退 text —— 日志形态拼错不得让服务起不来。
     log_format: Literal["text", "json"] = "text"
 
+    # —— 限流
+    rate_limit_enabled: bool = True
+    rate_limit_per_minute: int = Field(default=60, ge=1)                # 普通接口 / 身份
+    rate_limit_interactions_per_minute: int = Field(default=20, ge=1)   # 交互接口 / 身份
+    rate_limit_stream_concurrent: int = Field(default=3, ge=1)          # 每身份并发 SSE 上限
+    # 必须带 `async+` 前缀：不带前缀拿到的是同步存储，装配期抛 TypeError。
+    rate_limit_storage_uri: str = "async+memory://"                     # prod: async+redis://host:6379/0
+    rate_limit_fail_open: bool = Field(default=True)                    # 后端故障时放行
+
+
+
+
     @field_validator("langfuse_environment", "langfuse_release", mode="before")
     @classmethod
     def _blank_means_unset(cls, value: object) -> object:

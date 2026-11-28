@@ -46,7 +46,7 @@ from shared.logging import (
     subscribe_events,
     unsubscribe_events,
 )
-
+from app.ratelimit import RateLimitConfig, RateLimitMiddleware
 # Windows：psycopg 异步需 SelectorEventLoop，须在 uvicorn 建 loop 之前设置（模块导入期）。
 ensure_selector_event_loop()
 
@@ -121,6 +121,8 @@ def create_app(
     app.state.metrics = app_state_metrics
     # 中间件决策：CORS 必须、TrustedHost 推荐；
     # GZip 不用（SSE 流式不该压缩，会缓冲破坏实时性）。
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["*"])  # dev；部署收紧
+    app.add_middleware(RateLimitMiddleware, config=RateLimitConfig.from_settings(settings))
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -128,9 +130,8 @@ def create_app(
         allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=[*_REQUEST_ID_HEADERS,"Authorization" ,"Content-Type"],
         # 不回 expose_headers，浏览器侧 JS 读不到 X-Request-Id → 前端报错时无法提供 trace_id。
-        expose_headers=[REQUEST_ID_HEADER_OUT],
+        expose_headers=[REQUEST_ID_HEADER_OUT, "Retry-After", "X-RateLimit-Limit", "X-RateLimit-Remaining"],
     )
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["*"])  # dev；部署收紧
     # 关联上下文（最外层：异常路径与第三方库日志也要带 trace_id）。
     app.add_middleware(RequestContextMiddleware)
     register_exception_handlers(app)

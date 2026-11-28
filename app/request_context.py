@@ -199,7 +199,7 @@ class RequestContextMiddleware:
             # 预绑会让自报值顺着回退漏进 `request.finished`（收尾事件只认权威值）。
             # 入口事件需要线索时由 `log_event(session_id=...)` 显式传入，不占这个通道。
             session_id=None,
-            user_id=_verified_user_id(headers.get("authorization")) or current_user_id(),
+            user_id=verified_user_id(headers.get("authorization")) or current_user_id(),
         )
         holder_token = _session_holder.set(holder)
         started = time.perf_counter()
@@ -268,7 +268,7 @@ def _header_map(scope: dict[str, Any]) -> dict[str, str]:
             headers[name] = value.decode("latin-1")
     return headers
 
-def _verified_user_id(authorization: str | None) -> str | None:
+def verified_user_id(authorization: str | None) -> str | None:
     """从 `Authorization: Bearer <jwt>` 解出**已验签**的 `user_id`；解不出返回 None。
 
     WHY 在中间件里解一次而不是等路由回传：`request.received` 在路由之前就打，只有入口
@@ -307,4 +307,5 @@ __all__ = [
     "finish_turn",
     "new_trace_id",
     "turn_context",
+    "verified_user_id",
 ]
