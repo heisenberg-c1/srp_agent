@@ -85,3 +85,31 @@ async def test_backend_failure_is_fail_open(monkeypatch: pytest.MonkeyPatch) -> 
     messages, send = _sent()
     await app(_scope("/api/v1/sessions"), None, send)
     assert messages[0]["status"] == 200
+
+
+async def test_backend_failure_is_503_envelope_when_fail_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """fail_open=False：后端不可用 → 503 信封（不是裸 500 text/plain）。"""
+    app = RateLimitMiddleware(_ok_app, RateLimitConfig(per_minute=1, fail_open=False))
+
+    async def boom(*args: Any, **kwargs: Any) -> bool:
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(app._limiter, "hit", boom)
+    messages, send = _sent()
+    await app(_scope("/api/v1/sessions"), None, send)
+
+    start = messages[0]
+    assert start["status"] == 503
+    assert dict(start["headers"])[b"retry-after"] == b"5"
+    assert b"rate.unavailable" in messages[-1]["body"]
+
+
+async def test_disabled_lets_everything_through() -> None:
+    """`enabled=False` 必须真的关掉，否则压测/批量用例没有逃生门。"""
+    app = RateLimitMiddleware(_ok_app, RateLimitConfig(per_minute=1, enabled=False))
+    for _ in range(3):
+        messages, send = _sent()
+        await app(_scope("/api/v1/sessions"), None, send)
+        assert messages[0]["status"] == 200

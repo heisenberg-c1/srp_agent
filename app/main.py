@@ -32,6 +32,7 @@ from agent.share.eventloop import ensure_selector_event_loop
 from app.a2a import routes as a2a
 from app.errors import register_exception_handlers
 from app.metrics import MetricsRegistry
+from app.ratelimit import RateLimitConfig, RateLimitMiddleware
 from app.request_context import REQUEST_ID_HEADER_OUT, RequestContextMiddleware
 from app.routes import auth, chat, health, logs, metrics, sessions
 from app.security import ensure_jwt_configured
@@ -46,7 +47,7 @@ from shared.logging import (
     subscribe_events,
     unsubscribe_events,
 )
-from app.ratelimit import RateLimitConfig, RateLimitMiddleware
+
 # Windows：psycopg 异步需 SelectorEventLoop，须在 uvicorn 建 loop 之前设置（模块导入期）。
 ensure_selector_event_loop()
 
@@ -130,7 +131,8 @@ def create_app(
         allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=[*_REQUEST_ID_HEADERS,"Authorization" ,"Content-Type"],
         # 不回 expose_headers，浏览器侧 JS 读不到 X-Request-Id → 前端报错时无法提供 trace_id。
-        expose_headers=[REQUEST_ID_HEADER_OUT, "Retry-After", "X-RateLimit-Limit", "X-RateLimit-Remaining"],
+        # 只暴露真实会发送的头：Retry-After 由限流中间件在 429/503 上写。
+        expose_headers=[REQUEST_ID_HEADER_OUT, "Retry-After"],
     )
     # 关联上下文（最外层：异常路径与第三方库日志也要带 trace_id）。
     app.add_middleware(RequestContextMiddleware)

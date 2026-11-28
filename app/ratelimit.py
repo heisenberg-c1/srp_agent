@@ -28,7 +28,7 @@ from limits.aio.storage import Storage
 from limits.aio.strategies import MovingWindowRateLimiter
 from limits.storage import storage_from_string
 
-from app.errors import RATE_LIMITED, error_body
+from app.errors import RATE_LIMIT_UNAVAILABLE, RATE_LIMITED, error_body
 from app.request_context import verified_user_id
 from shared.logging import EVENT_LOGGER_NAME, log_event
 
@@ -110,7 +110,7 @@ class RateLimitMiddleware:
         self._active: dict[str, int] = {}
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-        if scope["type"] != "http":
+        if scope["type"] != "http" or not self._cfg.enabled:
             await self.app(scope, receive, send)
             return
 
@@ -123,7 +123,15 @@ class RateLimitMiddleware:
         identity = _identity(scope)
         rule = self._cfg.rule_for(path)
 
-        allowed, retry_after = await self._take(identity, rule)
+        try:
+            allowed, retry_after = await self._take(identity, rule)
+        except Exception as exc:
+            # fail_open=False 且后端不可用：也必须走统一信封（503）。
+            # WHY 不能让它往上冒：本层在 ExceptionMiddleware **外面**，裸异常只会
+            # 落到 ServerErrorMiddleware，产出 `500 text/plain`，既没有信封，
+            # 也没有 X-Request-Id（RequestContext 的 send 包装不会被触发）。
+            await _reject_unavailable(send, path=path, identity=identity, error=exc)
+            return
         if not allowed:
             await _reject(
                 send,
@@ -202,6 +210,7 @@ def _header_map(scope: dict[str,Any]) -> dict[str, str]:
     return headers
 
 async def _reject(send: Any, *, path: str, retry_after: int, reason: str, identity: str) -> None:
+    """429：超限或并发名额用尽。"""
     message = "并发连接过多，请稍后重试" if reason == "concurrent" else "请求过于频繁，请稍后重试"
     log_event(
         logger,
@@ -211,16 +220,60 @@ async def _reject(send: Any, *, path: str, retry_after: int, reason: str, identi
         code=RATE_LIMITED,
         fields={"path": path, "reason": reason, "identity": identity, "retry_after_s": retry_after},
     )
+    await _send_json(
+        send,
+        status=429,
+        code=RATE_LIMITED,
+        message=message,
+        path=path,
+        headers=[(b"retry-after", str(retry_after).encode("latin-1"))],
+    )
 
-    body = json.dumps(error_body(RATE_LIMITED, message, path), ensure_ascii=False).encode()
+
+async def _reject_unavailable(send: Any, *, path: str, identity: str, error: Exception) -> None:
+    """503：限流后端不可用且配置为 fail-closed。
+
+    WHY 503 而不是 500：这不是本服务的逻辑错误，是依赖不可用；语义上 503 才允许
+    客户端/网关重试。WHY 必须自己 send：见 __call__ 里的注释 —— 抛出去就只剩
+    `500 text/plain`，信封与 trace_id 全丢。
+    """
+    log_event(
+        logger,
+        "ratelimit.unavailable",
+        level="ERROR",
+        status="degraded",
+        code=RATE_LIMIT_UNAVAILABLE,
+        fields={"path": path, "identity": identity, "error": str(error)},
+    )
+    await _send_json(
+        send,
+        status=503,
+        code=RATE_LIMIT_UNAVAILABLE,
+        message="限流服务暂时不可用，请稍后重试",
+        path=path,
+        headers=[(b"retry-after", b"5")],
+    )
+
+
+async def _send_json(
+    send: Any,
+    *,
+    status: int,
+    code: str,
+    message: str,
+    path: str,
+    headers: list[tuple[bytes, bytes]] | None = None,
+) -> None:
+    """写一个带统一信封的 JSON 响应（此层在 FastAPI 之下，拿不到 JSONResponse）。"""
+    body = json.dumps(error_body(code, message, path), ensure_ascii=False).encode()
     await send(
         {
             "type": "http.response.start",
-            "status": 429,
+            "status": status,
             "headers": [
                 (b"content-type", b"application/json; charset=utf-8"),
-                (b"retry-after", str(retry_after).encode("latin-1")),
                 (b"cache-control", b"no-store"),
+                *(headers or []),
             ],
         }
     )

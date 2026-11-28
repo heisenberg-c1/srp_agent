@@ -26,7 +26,8 @@ AUTH_IDENTITY_REQUIRED = "auth.identity_required"  # 401：缺少 Authorization 
 AUTH_TOKEN_INVALID = "auth.token_invalid"  # noqa: S105  # 401：签名错误 / 结构非法 / 类型不符
 AUTH_TOKEN_EXPIRED = "auth.token_expired"  # noqa: S105  # 401：已过期
 INTERNAL_ERROR = "internal_error"  # 500 兜底：未预期异常（不向客户端泄露细节）
-RATE_LIMITED="rate.limited"  # 429：请求过于频繁
+RATE_LIMITED = "rate.limited"  # 429：请求过于频繁 / 并发连接过多
+RATE_LIMIT_UNAVAILABLE = "rate.unavailable"  # 503：限流后端不可用（fail-closed 时）
 
 class APIError(Exception):
     """app 层可返回给前端的统一异常（携带 HTTP 状态码 + 错误码）。
