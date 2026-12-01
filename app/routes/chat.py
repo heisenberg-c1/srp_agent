@@ -22,14 +22,20 @@ import time
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, UploadFile
 from fastapi.responses import StreamingResponse
 
 from agent.errors import SessionError
 from agent.runtime import AgentRuntime
 from app.asr import transcribe_audio
-from app.deps import get_runtime
+from app.deps import IdempotencyDep, get_runtime
 from app.errors import INTERNAL_ERROR, APIError
+from app.idempotency import (
+    IDEMPOTENCY_HEADER,
+    IdempotencyService,
+    normalize_idempotency_key,
+    request_fingerprint,
+)
 from app.models import InteractionResult, TextInteractionRequest
 from app.request_context import (
     CODE_STREAM_ERROR,
@@ -135,37 +141,87 @@ def _log_answer(result: InteractionResult, *, duration_ms: int) -> None:
     )
 
 
+async def _safe_complete(
+    idem: IdempotencyService, *, key: str, user_id: str, result: InteractionResult
+) -> None:
+    """幂等收尾（成功路径）：失败只记日志。
+
+    WHY 不抛：缓存没写进去的后果只是「这次重试会再跑一轮」，而抛出会把一个
+    已经成功的回答变成 500 —— 用副作用去否决主结果，方向反了。
+    """
+    try:
+        await idem.complete(key=key, user_id=user_id, response=result.model_dump(mode="json"))
+    except Exception as exc:
+        logger.warning("幂等完成写入失败（不影响本次响应）：%s", exc)
+
+
+async def _safe_abort(idem: IdempotencyService, *, key: str, user_id: str) -> None:
+    """幂等收尾（失败路径）：必须尽力释放，否则客户端要等 TTL 才能重试。"""
+    try:
+        await idem.abort(key=key, user_id=user_id)
+    except Exception as exc:
+        logger.warning("幂等占位释放失败：%s", exc)
+
+
 @router.post("/interactions/text", response_model=InteractionResult)
 async def text_interaction(
     body: TextInteractionRequest,
     runtime: RuntimeDep,
-    user: CurrentUserDep
+    user: CurrentUserDep,
+    idem: IdempotencyDep,
+    idem_key: Annotated[str | None, Header(alias=IDEMPOTENCY_HEADER)] = None,
 ) -> InteractionResult:
-    """文本交互（非流式）：返回 InteractionResult（联调/调试用）。"""
+    """文本交互（非流式）：返回 InteractionResult（联调/调试用）。
+
+    幂等（08 附录 §4）：`Idempotency-Key` 存在时，同一 key 的重放不再跑一轮对话，
+    直接返回首次的响应体。**判定必须先于 `_resolve_session`** —— 否则重试会额外
+    发一个会话号，前端会话列表里多出一条永远为空的对话。
+    """
     user_id = user.user_id
-    session_id = await _resolve_session(runtime, user_id, body.session_id)
-    started = time.perf_counter()
-    with turn_context(session_id=session_id, user_id=user_id):
-        try:
-            resp = await runtime.chat(user_id=user_id, session_id=session_id, text=body.text)
-        except BaseException as exc:  # 含 CancelledError：收尾事件在异常路径同样要落
-            finish_turn(
-                status=STATUS_ERROR,
-                duration_ms=elapsed_ms(started),
-                code=CODE_STREAM_ERROR,
-                error=type(exc).__name__,
+    key = normalize_idempotency_key(idem_key)
+    if key is not None:
+        cached = await idem.begin(
+            key=key,
+            user_id=user_id,
+            fingerprint=request_fingerprint(
+                source="text", session_id=body.session_id, text=body.text
+            ),
+        )
+        if cached is not None:
+            return InteractionResult.model_validate(cached)
+
+    try:
+        session_id = await _resolve_session(runtime, user_id, body.session_id)
+        started = time.perf_counter()
+        with turn_context(session_id=session_id, user_id=user_id):
+            try:
+                resp = await runtime.chat(user_id=user_id, session_id=session_id, text=body.text)
+            except BaseException as exc:  # 含 CancelledError：收尾事件在异常路径同样要落
+                finish_turn(
+                    status=STATUS_ERROR,
+                    duration_ms=elapsed_ms(started),
+                    code=CODE_STREAM_ERROR,
+                    error=type(exc).__name__,
+                )
+                raise
+            result = InteractionResult.from_response(
+                resp, user_id=user_id, source="text", input_text=body.text
             )
-            raise
-        result = InteractionResult.from_response(
-            resp, user_id=user_id, source="text", input_text=body.text
-        )
-        duration = elapsed_ms(started)
-        _log_answer(result, duration_ms=duration)
-        finish_turn(
-            status=STATUS_COMPLETED,
-            duration_ms=duration,
-            **_result_fields(result, created=body.session_id is None),
-        )
+            duration = elapsed_ms(started)
+            _log_answer(result, duration_ms=duration)
+            finish_turn(
+                status=STATUS_COMPLETED,
+                duration_ms=duration,
+                **_result_fields(result, created=body.session_id is None),
+            )
+    except BaseException:
+        # 任何失败都释放占位：LLM 抖动不该让客户端在 5 分钟内都不能重试同一 key。
+        if key is not None:
+            await _safe_abort(idem, key=key, user_id=user_id)
+        raise
+
+    if key is not None:
+        await _safe_complete(idem, key=key, user_id=user_id, result=result)
     return result
 
 
@@ -173,11 +229,30 @@ async def text_interaction(
 async def text_stream(
     body: TextInteractionRequest,
     runtime: RuntimeDep,
-    user: CurrentUserDep
+    user: CurrentUserDep,
+    idem: IdempotencyDep,
+    idem_key: Annotated[str | None, Header(alias=IDEMPOTENCY_HEADER)] = None,
 ) -> StreamingResponse:
     """文本交互（SSE 流式，前端主接口）。"""
     user_id = user.user_id
-    session_id = await _resolve_session(runtime, user_id, body.session_id)
+    key = normalize_idempotency_key(idem_key)
+    if key is not None:
+        cached = await idem.begin(
+            key=key,
+            user_id=user_id,
+            fingerprint=request_fingerprint(
+                source="text", session_id=body.session_id, text=body.text
+            ),
+        )
+        if cached is not None:
+            return _replay_sse(cached)
+
+    try:
+        session_id = await _resolve_session(runtime, user_id, body.session_id)
+    except BaseException:
+        if key is not None:
+            await _safe_abort(idem, key=key, user_id=user_id)
+        raise
     created = body.session_id is None
     return _sse_response(
         runtime=runtime,
@@ -186,7 +261,23 @@ async def text_stream(
         source="text",
         created=created,
         body_text=body.text,
+        idem=idem,
+        idem_key=key,
     )
+
+
+def _replay_sse(cached: dict[str, Any]) -> StreamingResponse:
+    """幂等重放：只发 `session` + `done` 两帧，前端拿到的仍是一条合法 SSE。
+
+    WHY 不发 token 帧：那些增量在首次执行时已经推过一遍，重放再推一遍等于把
+    同一段回答重复打给用户；`done` 里的 `answer` 是全量权威，前端按它渲染即可。
+    """
+
+    async def replay() -> Any:
+        yield sse_frame("session", {"session_id": cached["session_id"]})
+        yield sse_frame("done", cached)
+
+    return StreamingResponse(replay(), media_type="text/event-stream", headers=SSE_HEADERS)
 
 
 def _sse_response(
@@ -197,6 +288,8 @@ def _sse_response(
     source: Literal["text", "voice"],
     created: bool,
     body_text: str,
+    idem: IdempotencyService,
+    idem_key: str | None = None,
     audio: UploadFile | None = None,
     transcript: str | None = None,
 ) -> StreamingResponse:
@@ -259,6 +352,16 @@ def _sse_response(
                         "tools": len(result.tool_trace) if result is not None else 0,
                     },
                 )
+                # 幂等收尾放在观测收尾**之后**：观测是底线，不能被 DB 抖动拖住。
+                # 客户端断开时本块跑在取消作用域里，`await` 可能立刻抛 CancelledError；
+                # 残留占位的代价只是「TTL 内不能重试同一 key」，可接受。
+                if idem_key is not None:
+                    if result is not None:
+                        await _safe_complete(
+                            idem, key=idem_key, user_id=user_id, result=result
+                        )
+                    else:
+                        await _safe_abort(idem, key=idem_key, user_id=user_id)
 
     return StreamingResponse(generate(), media_type="text/event-stream", headers=SSE_HEADERS)
 
@@ -280,36 +383,63 @@ async def _resolve_input(
 async def voice_interaction(
     runtime: RuntimeDep,
     user: CurrentUserDep,
+    idem: IdempotencyDep,
     audio: Annotated[UploadFile | None, File()] = None,
     transcript: Annotated[str | None, Form()] = None,
     session_id: Annotated[str | None, Form()] = None,
+    idem_key: Annotated[str | None, Header(alias=IDEMPOTENCY_HEADER)] = None,
 ) -> InteractionResult:
     """语音交互（非流式，multipart）：ASR 转写 → Agent，返回 InteractionResult。"""
     user_id = user.user_id
-    sid = await _resolve_session(runtime, user_id, session_id)
-    started = time.perf_counter()
-    with turn_context(session_id=sid, user_id=user_id):
-        try:
-            text = await transcribe_audio(audio, transcript=transcript)
-            resp = await runtime.chat(user_id=user_id, session_id=sid, text=text)
-        except (APIError, SessionError) as exc:
-            finish_turn(
-                status=STATUS_ERROR,
-                duration_ms=elapsed_ms(started),
-                code=exc.code,
-                **{FIELD_SOURCE: "voice", FIELD_SESSION_CREATED: session_id is None},
+    key = normalize_idempotency_key(idem_key)
+    if key is not None:
+        cached = await idem.begin(
+            key=key,
+            user_id=user_id,
+            # WHY 用 transcript / filename 而不是音频字节：算内容 hash 要把 body
+            # 多读一遍（multipart 已解析过一次），代价远大于收益。
+            fingerprint=request_fingerprint(
+                source="voice",
+                session_id=session_id,
+                transcript=transcript,
+                filename=audio.filename if audio else None,
+            ),
+        )
+        if cached is not None:
+            return InteractionResult.model_validate(cached)
+
+    try:
+        sid = await _resolve_session(runtime, user_id, session_id)
+        started = time.perf_counter()
+        with turn_context(session_id=sid, user_id=user_id):
+            try:
+                text = await transcribe_audio(audio, transcript=transcript)
+                resp = await runtime.chat(user_id=user_id, session_id=sid, text=text)
+            except (APIError, SessionError) as exc:
+                finish_turn(
+                    status=STATUS_ERROR,
+                    duration_ms=elapsed_ms(started),
+                    code=exc.code,
+                    **{FIELD_SOURCE: "voice", FIELD_SESSION_CREATED: session_id is None},
+                )
+                raise
+            result = InteractionResult.from_response(
+                resp, user_id=user_id, source="voice", input_text=text
             )
-            raise
-        result = InteractionResult.from_response(
-            resp, user_id=user_id, source="voice", input_text=text
-        )
-        duration = elapsed_ms(started)
-        _log_answer(result, duration_ms=duration)
-        finish_turn(
-            status=STATUS_COMPLETED,
-            duration_ms=duration,
-            **_result_fields(result, created=session_id is None),
-        )
+            duration = elapsed_ms(started)
+            _log_answer(result, duration_ms=duration)
+            finish_turn(
+                status=STATUS_COMPLETED,
+                duration_ms=duration,
+                **_result_fields(result, created=session_id is None),
+            )
+    except BaseException:
+        if key is not None:
+            await _safe_abort(idem, key=key, user_id=user_id)
+        raise
+
+    if key is not None:
+        await _safe_complete(idem, key=key, user_id=user_id, result=result)
     return result
 
 
@@ -317,16 +447,40 @@ async def voice_interaction(
 async def voice_stream(
     runtime: RuntimeDep,
     user: CurrentUserDep,
+    idem: IdempotencyDep,
     audio: Annotated[UploadFile | None, File()] = None,
     transcript: Annotated[str | None, Form()] = None,
     session_id: Annotated[str | None, Form()] = None,
+    idem_key: Annotated[str | None, Header(alias=IDEMPOTENCY_HEADER)] = None,
 ) -> StreamingResponse:
     """语音交互（SSE 流式）：ASR 在流内（流首发 listening 提示「识别中」），
     随后 status/tool/done 事件与文本流式完全一致（共用 `_sse_response`）。"""
     user_id = user.user_id
-    sid = await _resolve_session(runtime, user_id, session_id)
     # 格式前置校验（不读 body）：非 PCM → 415 fail-fast，流开始后不再产生 4xx。
+    # WHY 放在占位之前：参数不合法不该消耗幂等配额，否则客户端修好参数后要等 TTL。
     _validate_voice_upload(audio, transcript)
+
+    key = normalize_idempotency_key(idem_key)
+    if key is not None:
+        cached = await idem.begin(
+            key=key,
+            user_id=user_id,
+            fingerprint=request_fingerprint(
+                source="voice",
+                session_id=session_id,
+                transcript=transcript,
+                filename=audio.filename if audio else None,
+            ),
+        )
+        if cached is not None:
+            return _replay_sse(cached)
+
+    try:
+        sid = await _resolve_session(runtime, user_id, session_id)
+    except BaseException:
+        if key is not None:
+            await _safe_abort(idem, key=key, user_id=user_id)
+        raise
     return _sse_response(
         runtime=runtime,
         user_id=user_id,
@@ -334,6 +488,8 @@ async def voice_stream(
         source="voice",
         created=session_id is None,
         body_text="",
+        idem=idem,
+        idem_key=key,
         audio=audio,
         transcript=transcript,
     )

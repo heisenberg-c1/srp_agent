@@ -31,15 +31,17 @@ from agent.runtime import AgentRuntime
 from agent.share.eventloop import ensure_selector_event_loop
 from app.a2a import routes as a2a
 from app.errors import register_exception_handlers
+from app.idempotency import IdempotencyService
 from app.metrics import MetricsRegistry
 from app.ratelimit import RateLimitConfig, RateLimitMiddleware
 from app.request_context import REQUEST_ID_HEADER_OUT, RequestContextMiddleware
 from app.routes import auth, chat, health, logs, metrics, sessions
 from app.security import ensure_jwt_configured
 from settings import get_settings
-from shared.db import dispose_all, get_no_pool_engine
+from shared.db import dispose_all, get_engine, get_no_pool_engine
 from shared.events_sink import EventStoreSink, build_event_sink
 from shared.events_store import EventRepository
+from shared.idempotency import DEV_IDEMPOTENCY_DSN, IdempotencyStore, build_idempotency_store
 from shared.logging import (
     LoggingConfig,
     ServiceName,
@@ -60,11 +62,13 @@ def create_app(
     runtime: AgentRuntime | None = None,
     event_repository: EventRepository | None = None,
     event_sink: EventStoreSink | None = None,
+    idempotency_store: IdempotencyStore | None = None,
 ) -> FastAPI:
     """应用工厂。
 
-    `runtime` / `event_repository` 供测试注入（fake 组合根 / 隔离库）；
-    生产传 None 由本函数按 DSN 装配事件存储、由 lifespan 装配 runtime。
+    `runtime` / `event_repository` / `idempotency_store` 供测试注入（fake 组合根 /
+    隔离库 / 隔离幂等表）；生产传 None 由本函数按 DSN 装配事件存储与幂等存储、
+    由 lifespan 装配 runtime。
     """
     settings = get_settings()
     # 事件存储装配（进程级单例）：按 DSN 裁决 dev=SQLite memory / prod=Postgres。
@@ -81,6 +85,24 @@ def create_app(
         sink, repository = build_event_sink(settings.database_url, engine=event_engine)
     app_state_event_repository = repository
     app_state_event_sink = sink
+    # 幂等键存储（进程级）：与业务同库，用**共享池**（请求主循环内使用，
+    # 不像事件 sink 那样跨线程，无需 NullPool）。
+    # 无 DSN 时回落到 DEV_IDEMPOTENCY_DSN（文件型 SQLite）而不是 `:memory:` ——
+    # `:memory:` 的 StaticPool 会让并发抢占失效（见 shared/idempotency.py 的 WHY）。
+    if idempotency_store is not None:
+        idem_store = idempotency_store
+    elif settings.idempotency_enabled:
+        idem_dsn = (
+            settings.database_url.get_secret_value() if settings.database_url else None
+        ) or DEV_IDEMPOTENCY_DSN
+        idem_store = build_idempotency_store(
+            idem_dsn,
+            engine=get_engine(idem_dsn),  # 共享池：边际成本 0，由 dispose_all 统一释放
+            ttl_s=settings.idempotency_ttl_s,
+        )
+    else:
+        idem_store = None
+    app_state_idempotency = IdempotencyService(idem_store)
     # 指标注册表（进程级）：与事件 sink 吃同一条事件总线（口径同源，见 app/metrics.py）。
     app_state_metrics = MetricsRegistry(service=ServiceName.API)
 
@@ -88,6 +110,8 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # 建表（幂等）+ 启动带外写线程 + 订阅事件：装配期完成，避免首个请求时踩空表。
         await app_state_event_repository.setup()
+        if idem_store is not None:
+            await idem_store.setup()  # 建表（Postgres 由 Alembic 负责，这里是 no-op）
         subscribe_events(app_state_event_sink.send)
         subscribe_events(app_state_metrics.observe)
         app_state_event_sink.start()
@@ -120,6 +144,8 @@ def create_app(
     app.state.event_repository = app_state_event_repository
     app.state.event_sink = app_state_event_sink
     app.state.metrics = app_state_metrics
+    # 幂等服务（关闭时是 no-op 实现，路由不需要判空）。
+    app.state.idempotency = app_state_idempotency
     # 中间件决策：CORS 必须、TrustedHost 推荐；
     # GZip 不用（SSE 流式不该压缩，会缓冲破坏实时性）。
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["*"])  # dev；部署收紧

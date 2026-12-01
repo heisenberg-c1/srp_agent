@@ -42,3 +42,9 @@ eval_reports/
 
 # /scripts
 # /tests
+
+# 幂等键存储（dev 无 DATABASE_URL 时的文件型 SQLite，见 shared/idempotency.py）
+.idempotency.db
+.idempotency.db-journal
+.idempotency.db-wal
+.idempotency.db-shm

@@ -162,7 +162,9 @@ class RuntimeSettings(BaseSettings):
     rate_limit_storage_uri: str = "async+memory://"                     # prod: async+redis://host:6379/0
     rate_limit_fail_open: bool = Field(default=True)                    # 后端故障时放行
 
-
+    # —— 幂等（Idempotency-Key；见 08 附录 §4）——
+    idempotency_enabled: bool = True
+    idempotency_ttl_s: int = Field(default=300, ge=1)                   # 重放窗口（秒）
 
 
     @field_validator("langfuse_environment", "langfuse_release", mode="before")

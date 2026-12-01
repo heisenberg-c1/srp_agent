@@ -10,9 +10,12 @@ Agent 装配统一由 `agent/runtime.py`（AgentRuntime.create）在 lifespan �
 
 from __future__ import annotations
 
-from fastapi import Request
+from typing import Annotated
+
+from fastapi import Depends, Request
 
 from agent.runtime import AgentRuntime
+from app.idempotency import IdempotencyService
 from app.metrics import MetricsRegistry
 from shared.events_store import EventRepository
 
@@ -30,3 +33,11 @@ def get_event_repository(request: Request) -> EventRepository:
 def get_metrics(request: Request) -> MetricsRegistry:
     """获取应用级指标注册表（`create_app` 装配；lifespan 起才订阅事件总线）。"""
     return request.app.state.metrics
+
+
+def get_idempotency(request: Request) -> IdempotencyService:
+    """获取应用级幂等服务（`create_app` 装配；关闭时为 no-op 实现）。"""
+    return request.app.state.idempotency
+
+
+IdempotencyDep = Annotated[IdempotencyService, Depends(get_idempotency)]
