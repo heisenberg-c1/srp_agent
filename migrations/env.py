@@ -23,6 +23,7 @@ from sqlalchemy.pool import NullPool
 from agent.session.repository import _Base as SessionBase
 from settings import get_settings
 from shared.events_store import _Base as EventBase
+from shared.idempotency import _Base as IdempotencyBase
 from shared.lark.repository import _Base as LarkBase
 
 # 显式指定 .env 位置（migrations/ 的上一级）：不依赖调用 alembic 时的工作目录。
@@ -83,7 +84,7 @@ def _lark_in_same_db(main_url: str) -> bool:
 
 
 def _target_metadata(main_url: str) -> list:
-    targets = [SessionBase.metadata, EventBase.metadata]
+    targets = [SessionBase.metadata, EventBase.metadata, IdempotencyBase.metadata]
     if _lark_in_same_db(main_url):
         targets.append(LarkBase.metadata)
     return targets
