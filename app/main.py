@@ -155,7 +155,14 @@ def create_app(
         allow_origins=settings.cors_origins,
         allow_credentials=False,
         allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-        allow_headers=[*_REQUEST_ID_HEADERS,"Authorization" ,"Content-Type"],
+        # `Idempotency-Key` 必须放行：它是非简单头，浏览器会先发预检，不在白名单
+        # 里就被拦在 CORS 层，请求根本到不了幂等判定（见 08 附录 §5.4）。
+        allow_headers=[
+            *_REQUEST_ID_HEADERS,
+            "Authorization",
+            "Content-Type",
+            "Idempotency-Key",
+        ],
         # 不回 expose_headers，浏览器侧 JS 读不到 X-Request-Id → 前端报错时无法提供 trace_id。
         # 只暴露真实会发送的头：Retry-After 由限流中间件在 429/503 上写。
         expose_headers=[REQUEST_ID_HEADER_OUT, "Retry-After"],
