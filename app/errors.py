@@ -28,11 +28,9 @@ AUTH_TOKEN_EXPIRED = "auth.token_expired"  # noqa: S105  # 401：已过期
 INTERNAL_ERROR = "internal_error"  # 500 兜底：未预期异常（不向客户端泄露细节）
 RATE_LIMITED = "rate.limited"  # 429：请求过于频繁 / 并发连接过多
 RATE_LIMIT_UNAVAILABLE = "rate.unavailable"  # 503：限流后端不可用（fail-closed 时）
-
-RATE_LIMITED = "rate.limited"                     # 429：触发限流
-IDEMPOTENCY_KEY_INVALID = "idempotency.key_invalid"     # 400：key 形态非法
-IDEMPOTENCY_IN_PROGRESS = "idempotency.in_progress"     # 409：同 key 正在处理
-IDEMPOTENCY_KEY_REUSED = "idempotency.key_reused"       # 422：同 key 不同内容
+IDEMPOTENCY_KEY_INVALID = "idempotency.key_invalid"  # 400：key 形态非法
+IDEMPOTENCY_IN_PROGRESS = "idempotency.in_progress"  # 409：同 key 正在处理
+IDEMPOTENCY_KEY_REUSED = "idempotency.key_reused"  # 422：同 key 不同内容
 
 
 
