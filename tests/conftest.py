@@ -39,6 +39,7 @@ from app.main import create_app
 from settings import get_settings
 from shared.events_sink import EventStoreSink
 from shared.events_store import build_event_repository
+from shared.idempotency import build_idempotency_store
 from shared.logging import listener_count, unsubscribe_events
 
 # Windows 下 psycopg 异步驱动不兼容 ProactorEventLoop：pytest-asyncio 自动创建的事件循环
@@ -517,17 +518,24 @@ def api_runtime_factory(
 
 
 @pytest.fixture
-def api_app_factory(api_runtime_factory: Callable[..., Any]) -> Callable[..., Any]:
-    """构造注入 fake 组合根 + 隔离事件库的 FastAPI 应用（lifespan 不跑）。
+def api_app_factory(
+    api_runtime_factory: Callable[..., Any], tmp_path: Path
+) -> Callable[..., Any]:
+    """构造注入 fake 组合根 + 隔离事件库 + 隔离幂等表的 FastAPI 应用（lifespan 不跑）。
 
     WHY 注入隔离事件库：`create_app(event_repository=...)` 不传时会按 `settings.database_url`
     建**真实**事件仓库（本地 .env 里常指向 Postgres）—— 测试会尝试连真库并污染它。
     这里统一注入内存库（每个 app 一份，互不串数据），测试要验落库时再显式启动 sink。
 
+    WHY 幂等表用**文件型** SQLite 而不是 `:memory:`：`:memory:` 走 StaticPool，
+    并发 acquire 会落在同一个事务里、主键唯一约束不生效（见 `shared/idempotency.py`），
+    幂等用例会假绿。文件名按调用序号递增，避免同一用例里多个 app 串数据。
+
     返回 (app, runtime)：测试负责在 finally 中 `await runtime.aclose()`；
-    事件 sink / 事件库由本 fixture 在用例结束统一收尾（含连接池释放）。
+    事件 sink / 事件库 / 幂等存储由本 fixture 在用例结束统一收尾（含连接池释放）。
     """
     sinks: list[EventStoreSink] = []
+    idem_stores: list[Any] = []
 
     async def _make(
         messages: list[AIMessage],
@@ -538,7 +546,17 @@ def api_app_factory(api_runtime_factory: Callable[..., Any]) -> Callable[..., An
         repository = build_event_repository(None)
         await repository.setup()
         sink = EventStoreSink(repository)
-        app = create_app(runtime=runtime, event_repository=repository, event_sink=sink)
+        idem_store = build_idempotency_store(
+            f"sqlite+aiosqlite:///{tmp_path / f'idempotency-{len(idem_stores)}.db'}"
+        )
+        await idem_store.setup()
+        idem_stores.append(idem_store)
+        app = create_app(
+            runtime=runtime,
+            event_repository=repository,
+            event_sink=sink,
+            idempotency_store=idem_store,
+        )
         sinks.append(sink)
         return app, runtime
 
@@ -548,6 +566,8 @@ def api_app_factory(api_runtime_factory: Callable[..., Any]) -> Callable[..., An
     for sink in sinks:
         unsubscribe_events(sink.send)
         asyncio.run(sink.aclose())
+    for idem_store in idem_stores:
+        asyncio.run(idem_store.aclose())
 
 
 def bearer_headers(user_id: str = "demo-user") -> dict[str, str]:
