@@ -29,17 +29,33 @@ INTERNAL_ERROR = "internal_error"  # 500 兜底：未预期异常（不向客户
 RATE_LIMITED = "rate.limited"  # 429：请求过于频繁 / 并发连接过多
 RATE_LIMIT_UNAVAILABLE = "rate.unavailable"  # 503：限流后端不可用（fail-closed 时）
 
+RATE_LIMITED = "rate.limited"                     # 429：触发限流
+IDEMPOTENCY_KEY_INVALID = "idempotency.key_invalid"     # 400：key 形态非法
+IDEMPOTENCY_IN_PROGRESS = "idempotency.in_progress"     # 409：同 key 正在处理
+IDEMPOTENCY_KEY_REUSED = "idempotency.key_reused"       # 422：同 key 不同内容
+
+
+
+
 class APIError(Exception):
     """app 层可返回给前端的统一异常（携带 HTTP 状态码 + 错误码）。
 
     用于 ASR 等业务边界错误（`asr.*`）；路由层 / 服务层抛出，异常处理器统一转信封。
     """
 
-    def __init__(self, code: str, message: str, status_code: int = 400) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        status_code: int = 400,
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.status_code = status_code
+        self.headers = headers
 
 
 def error_body(code: str, message: str, path: str) -> dict[str, object]:
@@ -58,6 +74,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=exc.status_code,
             content=error_body(exc.code, exc.message, request.url.path),
+            headers=exc.headers,
         )
 
     @app.exception_handler(SessionError)
