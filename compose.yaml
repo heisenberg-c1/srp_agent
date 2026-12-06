@@ -289,6 +289,7 @@ services:
     volumes:
       # 配置只读挂载：容器内改配置无意义（重启即失效），改宿主机文件后 reload。
       - ./ops/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./ops/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prom_data:/prometheus
     ports:
       # 只绑回环：指标页含业务计数（无原文/无密钥，但也不该对局域网开放）。
