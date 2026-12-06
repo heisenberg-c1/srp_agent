@@ -37,6 +37,7 @@ from app.ratelimit import RateLimitConfig, RateLimitMiddleware
 from app.request_context import REQUEST_ID_HEADER_OUT, RequestContextMiddleware
 from app.routes import auth, chat, health, logs, metrics, sessions
 from app.security import ensure_jwt_configured
+from app.sse_turns import TurnRegistry
 from settings import get_settings
 from shared.db import dispose_all, get_engine, get_no_pool_engine
 from shared.events_sink import EventStoreSink, build_event_sink
@@ -49,7 +50,7 @@ from shared.logging import (
     subscribe_events,
     unsubscribe_events,
 )
-from app.sse_turns import TurnRegistry
+
 # Windows：psycopg 异步需 SelectorEventLoop，须在 uvicorn 建 loop 之前设置（模块导入期）。
 ensure_selector_event_loop()
 
@@ -105,6 +106,18 @@ def create_app(
     app_state_idempotency = IdempotencyService(idem_store)
     # 指标注册表（进程级）：与事件 sink 吃同一条事件总线（口径同源，见 app/metrics.py）。
     app_state_metrics = MetricsRegistry(service=ServiceName.API)
+    # SSE 轮次注册表（进程级）：心跳 / 断线重连 / 断开检测三项保证都靠它（08 附录 A）。
+    # 在此（而非 lifespan）构造：与 event_repository / metrics / idempotency 同一口径
+    # —— 路由依赖必须在不跑 lifespan 的场景（测试、脚本）也能取到实例；lifespan 只
+    # 负责关闭时收敛在跑的轮次。注册表内部无 IO，构造不需要事件循环（生产者任务与
+    # 回收器都是首次 `start()` 时才 `create_task`）。
+    app_state_sse_turns = TurnRegistry(
+        ttl=settings.sse_turn_ttl_seconds,
+        grace=settings.sse_grace_seconds,
+        heartbeat=settings.sse_heartbeat_seconds,
+        max_frames=settings.sse_turn_max_frames,
+        max_bytes=settings.sse_turn_max_bytes,
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -116,13 +129,6 @@ def create_app(
         subscribe_events(app_state_metrics.observe)
         app_state_event_sink.start()
         app.state.runtime = runtime or await AgentRuntime.create()
-        app.state.sse_turns = TurnRegistry(
-        ttl=settings.sse_turn_ttl_seconds,
-        grace=settings.sse_grace_seconds,
-        heartbeat=settings.sse_heartbeat_seconds,
-        max_frames=settings.sse_turn_max_frames,
-        max_bytes=settings.sse_turn_max_bytes,
-    )
         try:
             yield
         finally:
@@ -154,6 +160,8 @@ def create_app(
     app.state.metrics = app_state_metrics
     # 幂等服务（关闭时是 no-op 实现，路由不需要判空）。
     app.state.idempotency = app_state_idempotency
+    # SSE 轮次注册表（路由依赖读它；测试直接覆盖该属性即可换隔离实例）。
+    app.state.sse_turns = app_state_sse_turns
     # 中间件决策：CORS 必须、TrustedHost 推荐；
     # GZip 不用（SSE 流式不该压缩，会缓冲破坏实时性）。
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["*"])  # dev；部署收紧
@@ -170,6 +178,9 @@ def create_app(
             "Authorization",
             "Content-Type",
             "Idempotency-Key",
+            # 重连端点读它：fetch 发非简单头会先预检，不在白名单里就根本到不了路由
+            # （原生 EventSource 走查询参数兜底，不需要这一项）。
+            "Last-Event-ID",
         ],
         # 不回 expose_headers，浏览器侧 JS 读不到 X-Request-Id → 前端报错时无法提供 trace_id。
         # 只暴露真实会发送的头：Retry-After 由限流中间件在 429/503 上写。

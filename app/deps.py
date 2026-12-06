@@ -17,9 +17,9 @@ from fastapi import Depends, Request
 from agent.runtime import AgentRuntime
 from app.idempotency import IdempotencyService
 from app.metrics import MetricsRegistry
+from app.sse_turns import TurnRegistry
 from shared.events_store import EventRepository
 
-from app.sse_turns import TurnRegistry
 
 def get_runtime(request: Request) -> AgentRuntime:
     """获取应用级 AgentRuntime（lifespan 装配到 app.state.runtime）。"""
@@ -41,7 +41,14 @@ def get_idempotency(request: Request) -> IdempotencyService:
     return request.app.state.idempotency
 
 def get_turn_registry(request: Request) -> TurnRegistry:
-    """注册表挂在 app.state（lifespan 装配），路由通过依赖取，便于测试注入。"""
+    """获取应用级 SSE 轮次注册表（lifespan 装配到 `app.state.sse_turns`）。
+
+    WHY 放 deps 而不是路由层：与 runtime / event_repository / metrics / idempotency
+    同构 —— 路由只声明「我要一个注册表」，不认识 app.state 的键名。将来换 Redis 版
+    或多进程实现，只改装配处，路由签名不动。
+    """
     return request.app.state.sse_turns
 
+
 IdempotencyDep = Annotated[IdempotencyService, Depends(get_idempotency)]
+TurnRegistryDep = Annotated[TurnRegistry, Depends(get_turn_registry)]

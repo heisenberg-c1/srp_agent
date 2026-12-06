@@ -129,14 +129,14 @@ class Turn:
 
     # —— 订阅方侧 ——
 
-    async def wait_change(self, timeout: float) -> bool:
+    async def wait_change(self, interval: float) -> bool:
         """等「有新帧/已关闭」；返回 False = 超时（该发心跳了）。
 
         WHY wait_for 安全：取消 Event.wait() 没有任何副作用。绝不能对 `__anext__`
         用 wait_for —— 那会把 CancelledError 扔进上游生成器，一次超时就打断 LLM。
         """
         try:
-            await asyncio.wait_for(self._changed.wait(), timeout)
+            await asyncio.wait_for(self._changed.wait(), interval)
         except TimeoutError:
             return False
         self._changed.clear()
@@ -151,7 +151,6 @@ def _size(payload: Any) -> int:
     return len(repr(payload))
 
 
-@dataclass(slots=True)
 class Subscription:
     """一次连接的读取游标。
 
@@ -360,7 +359,12 @@ class TurnRegistry:
         self._turns.clear()
 
     def stats(self) -> dict[str, int]:
-        """给 /metrics 用：活跃连接数 / 未完成轮次（对应文章的「连接平均存活时长」前置指标）。"""
+        """进程内快照：轮次数 / 未完成轮次 / 活跃订阅数（运维自检用）。
+
+        WHY 还没接进 `/metrics`：`MetricsResponse` 是固定契约，加字段要同步改模型与
+        断言；本方法先作为排障入口保留（`curl /metrics` 之外的一处旁路观察点）。
+        要接的话在 `app/routes/metrics.py` 里把返回值并进响应即可。
+        """
         return {
             "turns": len(self._turns),
             "open": sum(1 for t in self._turns.values() if not t.closed),

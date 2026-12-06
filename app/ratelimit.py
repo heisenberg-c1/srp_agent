@@ -34,6 +34,17 @@ from shared.logging import EVENT_LOGGER_NAME, log_event
 
 logger = logging.getLogger(EVENT_LOGGER_NAME)
 
+# 只有「新建一轮」的流式接口占并发名额。重连端点（`GET .../{turn_id}/stream`）不占：
+# 它不产生 LLM 调用，只是挂回已有 turn；而断线瞬间旧连接可能尚未被内核回收，
+# 占名额会把合法的重连打成 429（表现为「一断线就再也连不回来」）。
+# 窗口限流仍照常生效 —— 重连风暴的防护靠它。
+_STREAM_CREATE_PATHS: frozenset[str] = frozenset(
+    {
+        "/api/v1/interactions/text/stream",
+        "/api/v1/interactions/voice/stream",
+    }
+)
+
 
 @dataclass(frozen=True)
 class RateLimitRule:
@@ -85,7 +96,8 @@ class RateLimitConfig:
             return RateLimitRule(
                 name="interactions",
                 per_minute=self.interactions_per_minute,
-                concurrent=self.stream_concurrent if path.endswith("/stream") else None,
+                # 并发名额只给「新建一轮」：重连是挂回已有 turn，不该被旧连接的名额卡住。
+                concurrent=self.stream_concurrent if path in _STREAM_CREATE_PATHS else None,
             )
         return RateLimitRule(name="default", per_minute=self.per_minute)
 
