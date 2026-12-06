@@ -49,7 +49,7 @@ from shared.logging import (
     subscribe_events,
     unsubscribe_events,
 )
-
+from app.sse_turns import TurnRegistry
 # Windows：psycopg 异步需 SelectorEventLoop，须在 uvicorn 建 loop 之前设置（模块导入期）。
 ensure_selector_event_loop()
 
@@ -116,6 +116,13 @@ def create_app(
         subscribe_events(app_state_metrics.observe)
         app_state_event_sink.start()
         app.state.runtime = runtime or await AgentRuntime.create()
+        app.state.sse_turns = TurnRegistry(
+        ttl=settings.sse_turn_ttl_seconds,
+        grace=settings.sse_grace_seconds,
+        heartbeat=settings.sse_heartbeat_seconds,
+        max_frames=settings.sse_turn_max_frames,
+        max_bytes=settings.sse_turn_max_bytes,
+    )
         try:
             yield
         finally:
@@ -123,6 +130,7 @@ def create_app(
             # WHY sink 在 runtime 之前关：runtime.aclose() 自身会产生事件（关闭路径也要
             # 可观测），队列必须先还活着，否则最后一批事件被丢。
             await wait_pending_saves()
+            await app.state.sse_turns.shutdown()
             await app.state.runtime.aclose()
             await app_state_event_sink.aclose()
             # 注销订阅：监听器注册表是**进程级全局**的，残留会让下一个 app（测试/重启）

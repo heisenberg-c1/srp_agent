@@ -162,10 +162,20 @@ class RuntimeSettings(BaseSettings):
     rate_limit_storage_uri: str = "async+memory://"                     # prod: async+redis://host:6379/0
     rate_limit_fail_open: bool = Field(default=True)                    # 后端故障时放行
 
-    # —— 幂等（Idempotency-Key；见 08 附录 §4）——
+    # —— 幂等（Idempotency-Key）——
     idempotency_enabled: bool = True
     idempotency_ttl_s: int = Field(default=300, ge=1)                   # 重放窗口（秒）
 
+    # —— SSE 生产级保证 ——
+    # 心跳间隔：取中间层最小空闲超时的 1/3~1/2。有不可控云 LB（30s）时降到 10。
+    sse_heartbeat_seconds: float = Field(default=15.0, gt=0)
+    # 断线宽限期：客户端首次重连延迟(~1s) < grace < 单轮回答时长。越大越费钱，越小越易截断。
+    sse_grace_seconds: float = Field(default=10.0, ge=0)
+    # 终态缓冲保留时长：决定「断线多久内重连还能补看完整答案」。
+    sse_turn_ttl_seconds: float = Field(default=300.0, ge=0)
+    # 单轮缓冲上限（安全阀）：正常回答几 KB，这里防病态输入撑爆内存。
+    sse_turn_max_frames: int = Field(default=4000, ge=1)
+    sse_turn_max_bytes: int = Field(default=2_000_000, ge=1024)
 
     @field_validator("langfuse_environment", "langfuse_release", mode="before")
     @classmethod

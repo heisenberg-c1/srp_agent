@@ -19,6 +19,7 @@ from app.idempotency import IdempotencyService
 from app.metrics import MetricsRegistry
 from shared.events_store import EventRepository
 
+from app.sse_turns import TurnRegistry
 
 def get_runtime(request: Request) -> AgentRuntime:
     """获取应用级 AgentRuntime（lifespan 装配到 app.state.runtime）。"""
@@ -39,5 +40,8 @@ def get_idempotency(request: Request) -> IdempotencyService:
     """获取应用级幂等服务（`create_app` 装配；关闭时为 no-op 实现）。"""
     return request.app.state.idempotency
 
+def get_turn_registry(request: Request) -> TurnRegistry:
+    """注册表挂在 app.state（lifespan 装配），路由通过依赖取，便于测试注入。"""
+    return request.app.state.sse_turns
 
 IdempotencyDep = Annotated[IdempotencyService, Depends(get_idempotency)]
