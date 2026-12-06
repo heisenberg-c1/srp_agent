@@ -277,6 +277,29 @@ services:
     logging: *default-logging
     restart: unless-stopped
 
+  # —— 可观测性：Prometheus 抓取端（附录 A §5.6）——
+  # 默认**不启动**（profiles: observability）：单机答辩场景下它只是"要看时开一下"，
+  # 常驻会白占内存。需要时：
+  #   docker compose --profile observability up -d prometheus
+  # 面板：http://127.0.0.1:9090/targets（target UP 即抓取成功）
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: srp-agent-prometheus
+    profiles: ["observability"]
+    volumes:
+      # 配置只读挂载：容器内改配置无意义（重启即失效），改宿主机文件后 reload。
+      - ./ops/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prom_data:/prometheus
+    ports:
+      # 只绑回环：指标页含业务计数（无原文/无密钥，但也不该对局域网开放）。
+      - "127.0.0.1:9090:9090"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      # 保留 7 天：单机磁盘有限，答辩/联调也看不了一周前的数据。
+      - --storage.tsdb.retention.time=7d
+    logging: *default-logging
+    restart: unless-stopped
+
   # —— 可选：Qdrant（RAG 向量库）。Agent 主流程不用，后续接 RAG 时再启用 ——
   # 启用：取消下方注释 → docker compose up -d
   # qdrant:
@@ -297,3 +320,4 @@ services:
 volumes:
   srp_pgdata:
   qdrant_data:
+  prom_data:
