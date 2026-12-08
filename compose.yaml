@@ -173,7 +173,7 @@ services:
 
   migrate:
     build: 
-      context: ., 
+      context: .
       dockerfile: Dockerfile.api
     command: [".venv/bin/python", "-m", "alembic", "upgrade", "head"]
     image: srp-agent-api:latest
