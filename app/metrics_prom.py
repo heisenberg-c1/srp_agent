@@ -1,4 +1,4 @@
-"""Prometheus 文本暴露层（附录 A）：把 MetricsRegistry 的当前状态渲染成 exposition 文本。
+"""Prometheus 文本暴露层：把 MetricsRegistry 的当前状态渲染成 exposition 文本。
 
 WHY 独立文件而非塞进 `app/metrics.py`：`metrics.py` 是**事件折叠器**（写入侧），
 本模块是**序列化器**（只读侧）。两者混在一起会让「指标怎么算」和「指标怎么输出」
@@ -11,11 +11,11 @@ WHY 手写而不引 prometheus_client：exposition 是纯文本协议，渲染�
 WHY 只读不缓存：抓取间隔 15s、单 target，渲染耗时微秒级；
 缓存反而引入「快照过期」这一类新 bug。
 
-口径（附录 A §4）：**只暴露 Langfuse 结构上答不了的指标** —— 入口状态码分布（含未入图的
+口径：**只暴露 Langfuse 结构上答不了的指标** —— 入口状态码分布（含未入图的
 4xx）、事件队列丢弃、SSE 活跃轮次、工具调用状态。意图分布 / token 成本 / 逐轮延迟归因
 留在 Langfuse，不在此重复（否则就是两套口径打架）。
 
-已知取舍（附录 A §4.4）：`DurationWindow` 存的是 count/sum/百分位、不是分桶，故只能输出
+已知取舍：`DurationWindow` 存的是 count/sum/百分位、不是分桶，故只能输出
 `summary` 而非 `histogram`。单实例下 summary 足够；**上多副本必须换 histogram**（summary
 的 quantile 数学上不可跨实例聚合）。
 """

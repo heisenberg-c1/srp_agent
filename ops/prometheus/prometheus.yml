@@ -1,4 +1,4 @@
-# Prometheus 抓取配置（附录 A §5.4）
+# Prometheus 抓取配置
 #
 # 只抓 api 一个 target：
 #   - 三个 MCP 服务暴露的是 /health（不是 exposition 格式），抓它们会被解析失败判成
