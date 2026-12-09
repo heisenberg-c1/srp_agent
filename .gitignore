@@ -51,3 +51,9 @@ eval_reports/
 .idempotency.db-shm
 # RAG generated indexes
 services/rag_mcp/knowledge/index/
+
+# 覆盖率产物（`pytest --cov` 在本地与 CI 生成，属运行结果不入库）
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
