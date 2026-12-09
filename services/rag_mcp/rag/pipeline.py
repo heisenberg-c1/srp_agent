@@ -67,7 +67,6 @@ class RAGPipeline:
             except Exception as exc:
                 chunk_id = getattr(getattr(retrieved, "chunk", None), "chunk_id", None)
                 raise PipelineMappingError(
-                    "Failed to map retriever result at "
-                    f"index={index}, chunk_id={chunk_id!r}"
+                    f"Failed to map retriever result at index={index}, chunk_id={chunk_id!r}"
                 ) from exc
         return chunks

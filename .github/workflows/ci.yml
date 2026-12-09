@@ -1,0 +1,128 @@
+name: CI
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+  workflow_call: # 允许被 nightly / release 复用
+
+# 同一分支的新提交取消旧运行：省额度，且红灯永远指向最新代码
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# 默认零权限，需要什么在 job 里单独开
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.12"
+  UV_VERSION: "0.11.28" # 与 Dockerfile.api 里的 uv 钉版本保持一致
+
+jobs:
+  # ---------------- L0 静态检查 ----------------
+  lint:
+    name: Lint & Format
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked
+      - name: Ruff lint
+        run: uv run ruff check --output-format=github .
+      - name: Ruff format
+        run: uv run ruff format --check .
+
+  # ---------------- L1 单元测试 ----------------
+  test:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked
+
+      # 刻意不注入 DATABASE_URL：它是进程级变量，会改变全部用例的后端装配方式。
+      # Postgres 路径由下面的 integration job 单独覆盖。
+      - name: Pytest + coverage
+        run: |
+          uv run pytest -q \
+            --cov --cov-report=term-missing --cov-report=xml \
+            --cov-fail-under=90
+
+      - name: Coverage → Job Summary
+        if: always()
+        run: |
+          {
+            echo "### 覆盖率"
+            echo '```'
+            uv run coverage report --skip-covered || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-xml
+          path: coverage.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # ---------------- L2 集成测试 ----------------
+  integration:
+    name: Integration (Postgres)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        # 与 compose.yaml 同镜像：本地与 CI 的扩展行为一致（pgvector 必须一致）
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: srp_agent_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d srp_agent_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/srp_agent_test
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked
+
+      - name: Alembic upgrade head
+        run: uv run alembic upgrade head
+
+      - name: Alembic drift check
+        run: uv run alembic check
+
+      - name: Postgres integration tests
+        run: uv run pytest tests/test_postgres_integration.py -v

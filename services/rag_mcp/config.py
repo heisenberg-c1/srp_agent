@@ -55,9 +55,7 @@ class RAGSettings(BaseSettings):
         if isinstance(value, str):
             normalized = value.strip()
             if not normalized.isascii() or not normalized.isdecimal():
-                raise ValueError(
-                    "RAG_QUERY_EMBEDDING_MAX_RETRIES must be a non-negative integer"
-                )
+                raise ValueError("RAG_QUERY_EMBEDDING_MAX_RETRIES must be a non-negative integer")
             return int(normalized)
         if not isinstance(value, int):
             raise ValueError("RAG_QUERY_EMBEDDING_MAX_RETRIES must be a non-negative integer")

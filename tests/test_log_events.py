@@ -36,9 +36,8 @@ from shared.logging import (
     RecordingListener,
     clear_context,
 )
-from tests.conftest import make_fake_tool, tool_call_messages
+from tests.conftest import bearer_headers, make_fake_tool, tool_call_messages
 
-HEADERS = {"X-User-Id": "demo-user"}
 CHAT_URL = "/api/v1/interactions/text"
 
 # 测试用敏感串（构造为明确的假值，避免被误认成真实凭据）。
@@ -81,7 +80,7 @@ async def test_event_chain_is_complete_and_ordered(
         async with _client(app) as client:
             resp = await client.post(
                 CHAT_URL,
-                headers={**HEADERS, "X-Request-Id": "req-chain"},
+                headers={**bearer_headers(), "X-Request-Id": "req-chain"},
                 json={"text": "现在几点"},
             )
         assert resp.status_code == 200
@@ -110,7 +109,7 @@ async def test_tool_called_event_fields(api_app_factory: Any, listener: Recordin
     )
     try:
         async with _client(app) as client:
-            await client.post(CHAT_URL, headers=HEADERS, json={"text": "现在几点"})
+            await client.post(CHAT_URL, headers=bearer_headers(), json={"text": "现在几点"})
     finally:
         await runtime.aclose()
 
@@ -131,7 +130,7 @@ async def test_intent_classified_event_fields(
     app, runtime = await api_app_factory(_tool_echo_messages("现在是十点"))
     try:
         async with _client(app) as client:
-            await client.post(CHAT_URL, headers=HEADERS, json={"text": "现在几点"})
+            await client.post(CHAT_URL, headers=bearer_headers(), json={"text": "现在几点"})
     finally:
         await runtime.aclose()
 
@@ -154,7 +153,7 @@ async def test_answer_generated_event_has_no_original_text(
     app, runtime = await api_app_factory(_tool_echo_messages("好的，已记住这一点"))
     try:
         async with _client(app) as client:
-            resp = await client.post(CHAT_URL, headers=HEADERS, json={"text": user_text})
+            resp = await client.post(CHAT_URL, headers=bearer_headers(), json={"text": user_text})
         answer = resp.json()["answer"]
     finally:
         await runtime.aclose()
@@ -241,7 +240,7 @@ async def test_events_and_log_lines_never_leak_secrets(
     app, runtime = await api_app_factory(_tool_echo_messages("降级回答"), tools=[failing])
     try:
         async with _client(app) as client:
-            resp = await client.post(CHAT_URL, headers=HEADERS, json={"text": "现在几点"})
+            resp = await client.post(CHAT_URL, headers=bearer_headers(), json={"text": "现在几点"})
         assert resp.status_code == 200
     finally:
         await runtime.aclose()
@@ -262,7 +261,7 @@ async def test_failed_tool_event_carries_error_code(
     app, runtime = await api_app_factory(_tool_echo_messages("降级回答"), tools=[failing])
     try:
         async with _client(app) as client:
-            await client.post(CHAT_URL, headers=HEADERS, json={"text": "现在几点"})
+            await client.post(CHAT_URL, headers=bearer_headers(), json={"text": "现在几点"})
     finally:
         await runtime.aclose()
 
@@ -281,7 +280,7 @@ async def test_event_logger_lines_carry_event_field(
         async with _client(app) as client:
             resp = await client.post(
                 CHAT_URL,
-                headers={**HEADERS, "X-Request-Id": "req-line"},
+                headers={**bearer_headers(), "X-Request-Id": "req-line"},
                 json={"text": "现在几点"},
             )
         assert resp.headers[REQUEST_ID_HEADER_OUT] == "req-line"
@@ -309,7 +308,7 @@ async def test_json_format_events_are_parseable(
     configure_logging(LoggingConfig(service=ServiceName.API, log_format=LogFormat.JSON))
     try:
         async with _client(app) as client:
-            await client.post(CHAT_URL, headers=HEADERS, json={"text": "现在几点"})
+            await client.post(CHAT_URL, headers=bearer_headers(), json={"text": "现在几点"})
     finally:
         await runtime.aclose()
 
@@ -341,7 +340,7 @@ async def test_text_event_line_carries_payload_fields(
     )
     try:
         async with _client(app) as client:
-            await client.post(CHAT_URL, headers=HEADERS, json={"text": "现在几点"})
+            await client.post(CHAT_URL, headers=bearer_headers(), json={"text": "现在几点"})
     finally:
         await runtime.aclose()
 
@@ -451,7 +450,7 @@ async def test_tool_duration_is_measured_not_zero(
     app, runtime = await api_app_factory(_tool_echo_messages("现在是十点"), tools=[slow])
     try:
         async with _client(app) as client:
-            resp = await client.post(CHAT_URL, headers=HEADERS, json={"text": "现在几点"})
+            resp = await client.post(CHAT_URL, headers=bearer_headers(), json={"text": "现在几点"})
         trace = resp.json()["tool_trace"]
     finally:
         await runtime.aclose()
@@ -474,7 +473,7 @@ async def test_request_finished_carries_tokens_and_duration(
     app, runtime = await api_app_factory(_tool_echo_messages("现在是十点"))
     try:
         async with _client(app) as client:
-            await client.post(CHAT_URL, headers=HEADERS, json={"text": "现在几点"})
+            await client.post(CHAT_URL, headers=bearer_headers(), json={"text": "现在几点"})
     finally:
         await runtime.aclose()
 
@@ -549,7 +548,7 @@ async def test_failed_turn_records_error_status(
         # 事件」两件事，而不是让 ASGI 传输把异常直接抛给调用方。
         transport = ASGITransport(app=app, raise_app_exceptions=False)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            resp = await client.post(CHAT_URL, headers=HEADERS, json={"text": "现在几点"})
+            resp = await client.post(CHAT_URL, headers=bearer_headers(), json={"text": "现在几点"})
         assert resp.status_code == 500
     finally:
         runtime.graph.astream = original  # type: ignore[method-assign]

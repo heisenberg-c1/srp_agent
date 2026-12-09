@@ -262,9 +262,7 @@ def production_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
 def test_rag_settings_defaults() -> None:
     settings = RAGSettings(_env_file=None)
 
-    assert DEFAULT_RAG_INDEX_DIR == Path(
-        "services/rag_mcp/knowledge/index/uat_company_policy"
-    )
+    assert DEFAULT_RAG_INDEX_DIR == Path("services/rag_mcp/knowledge/index/uat_company_policy")
     assert settings.rag_index_dir == DEFAULT_RAG_INDEX_DIR
     assert settings.rag_candidate_multiplier == 3
     assert settings.rag_max_candidates == 50

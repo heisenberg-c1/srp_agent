@@ -39,6 +39,7 @@ from app.main import create_app
 from settings import get_settings
 from shared.events_sink import EventStoreSink
 from shared.events_store import build_event_repository
+from shared.idempotency import build_idempotency_store
 from shared.logging import listener_count, unsubscribe_events
 
 # Windows 下 psycopg 异步驱动不兼容 ProactorEventLoop：pytest-asyncio 自动创建的事件循环
@@ -517,17 +518,22 @@ def api_runtime_factory(
 
 
 @pytest.fixture
-def api_app_factory(api_runtime_factory: Callable[..., Any]) -> Callable[..., Any]:
-    """构造注入 fake 组合根 + 隔离事件库的 FastAPI 应用（lifespan 不跑）。
+def api_app_factory(api_runtime_factory: Callable[..., Any], tmp_path: Path) -> Callable[..., Any]:
+    """构造注入 fake 组合根 + 隔离事件库 + 隔离幂等表的 FastAPI 应用（lifespan 不跑）。
 
     WHY 注入隔离事件库：`create_app(event_repository=...)` 不传时会按 `settings.database_url`
     建**真实**事件仓库（本地 .env 里常指向 Postgres）—— 测试会尝试连真库并污染它。
     这里统一注入内存库（每个 app 一份，互不串数据），测试要验落库时再显式启动 sink。
 
+    WHY 幂等表用**文件型** SQLite 而不是 `:memory:`：`:memory:` 走 StaticPool，
+    并发 acquire 会落在同一个事务里、主键唯一约束不生效（见 `shared/idempotency.py`），
+    幂等用例会假绿。文件名按调用序号递增，避免同一用例里多个 app 串数据。
+
     返回 (app, runtime)：测试负责在 finally 中 `await runtime.aclose()`；
-    事件 sink / 事件库由本 fixture 在用例结束统一收尾（含连接池释放）。
+    事件 sink / 事件库 / 幂等存储由本 fixture 在用例结束统一收尾（含连接池释放）。
     """
     sinks: list[EventStoreSink] = []
+    idem_stores: list[Any] = []
 
     async def _make(
         messages: list[AIMessage],
@@ -535,10 +541,28 @@ def api_app_factory(api_runtime_factory: Callable[..., Any]) -> Callable[..., An
         tools: list[BaseTool] | None = None,
     ) -> tuple[Any, AgentRuntime]:
         runtime = await api_runtime_factory(messages, tools=tools)
-        repository = build_event_repository(None)
+        # 事件库用**文件型**而非 `:memory:`：sink 在独立线程的独立事件循环里写，测试
+        # 在主循环里轮询读。`:memory:` 走 StaticPool（全仓库仅一条连接），这条连接被
+        # 两个事件循环共用时，写侧会在读侧密集轮询下拿不到连接而挂起 —— 表现为 CI
+        # 上 `test_recent_returns_events_of_real_request` 偶发 15s 超时（Linux 更易
+        # 触发，Windows 时序恰好错开）。文件型走 QueuePool，读写各持一条连接，由
+        # SQLite 自身的文件锁仲裁，跨循环共用同一适配器的问题随之消失。
+        repository = build_event_repository(
+            f"sqlite+aiosqlite:///{tmp_path / f'events-{len(sinks)}.db'}"
+        )
         await repository.setup()
         sink = EventStoreSink(repository)
-        app = create_app(runtime=runtime, event_repository=repository, event_sink=sink)
+        idem_store = build_idempotency_store(
+            f"sqlite+aiosqlite:///{tmp_path / f'idempotency-{len(idem_stores)}.db'}"
+        )
+        await idem_store.setup()
+        idem_stores.append(idem_store)
+        app = create_app(
+            runtime=runtime,
+            event_repository=repository,
+            event_sink=sink,
+            idempotency_store=idem_store,
+        )
         sinks.append(sink)
         return app, runtime
 
@@ -548,3 +572,21 @@ def api_app_factory(api_runtime_factory: Callable[..., Any]) -> Callable[..., An
     for sink in sinks:
         unsubscribe_events(sink.send)
         asyncio.run(sink.aclose())
+    for idem_store in idem_stores:
+        asyncio.run(idem_store.aclose())
+
+
+def bearer_headers(user_id: str = "demo-user") -> dict[str, str]:
+    """构造一份**已验签**的身份头（06 章：身份只来自 `Authorization: Bearer`）。
+
+    WHY 不经过 `/api/v1/auth/anonymous`：匿名入口是**服务端发号**、不可指定 user_id，
+    而跨用户用例必须能精确指定身份。这里直接调签发函数造 token —— 与被测的验签逻辑
+    同源（同一份密钥、同一套声明），但省掉「先发号再读 sub」的一跳，用例更快更直白。
+
+    WHY 放 conftest 而非各测试文件各写一份：签发口径一旦分叉（有的带 `typ`、有的不带），
+    出现「某些用例能过、某些用例 401」的假故障，排查成本远高于一个共享函数。
+    """
+    from app.security import create_access_token
+
+    token, _ = create_access_token(user_id)
+    return {"Authorization": f"Bearer {token}"}

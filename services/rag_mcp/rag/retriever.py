@@ -373,9 +373,7 @@ class HybridRetriever:
         if top_k <= 0:
             return []
         if top_k > self._max_candidates:
-            raise ValueError(
-                f"top_k must not exceed max_candidates ({self._max_candidates})"
-            )
+            raise ValueError(f"top_k must not exceed max_candidates ({self._max_candidates})")
 
         normalized_query = query.strip()
         if not normalized_query:

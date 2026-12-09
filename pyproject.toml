@@ -10,6 +10,7 @@ dependencies = [
     # `sqlite+aiosqlite:///:memory:` 交给 SQLAlchemy，方言在 create_async_engine 时
     # 才惰性导入该包 → 容器内 `uv sync --no-dev` 缺它会 ModuleNotFoundError。
     "aiosqlite>=0.22.1",
+    "alembic>=1.20.1",
     "cryptography>=50.0.0",
     "fastapi[standard]>=0.140.13",
     "faiss-cpu>=1.13.1",
@@ -23,8 +24,10 @@ dependencies = [
     "langgraph>=1.2.10",
     "langgraph-checkpoint-postgres>=3.1.2",
     "langgraph-prebuilt>=1.1.0",
+    "limits>=5.8.0",
     "psycopg[binary]>=3.3.4",
     "pydantic-settings>=2.14.2",
+    "pyjwt>=2.13.0",
     "rank-bm25>=0.2.2",
     "sqlalchemy[asyncio]>=2.0",
 ]
@@ -33,8 +36,10 @@ dependencies = [
 dev = [
     "aiosqlite>=0.22.1",
     "httpx>=0.28.1",
+    "mypy>=2.4.1",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
+    "pytest-cov>=7.1.0",
     "ruff>=0.16.1",
 ]
 
@@ -44,9 +49,46 @@ asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["."]
 testpaths = ["tests"]
 
+[tool.coverage.run]
+# 只统计产品代码；测试、脚本、迁移不进分母（否则覆盖率数字没有意义）
+source = ["app", "agent", "shared"]
+omit = [
+    # 仅 Windows 本地开发入口，Linux 容器与 CI 都走不到
+    "app/uvicorn_loop.py",
+    "*/__main__.py",
+]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+    "@abstractmethod",
+]
+
+[tool.mypy]
+python_version = "3.12"
+# 第一阶段只覆盖 app/：agent/ 的 LangGraph 泛型会一次抛出数百条错误，
+# 先按「错误数逐周下降」burn-down，清零后再扩到 shared/ 与 agent/。
+files = ["app"]
+plugins = ["pydantic.mypy"]
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+check_untyped_defs = true
+# 第三方缺 stubs 时先放过，否则一上手就是满屏 import 错误
+ignore_missing_imports = true
+exclude = ["migrations/", "tests/", "scripts/"]
+
 [tool.ruff]
 target-version = "py312"
 line-length = 100
+# 非产品代码不参与风格约束：
+# - migrations/versions 由 `alembic revision` 按模板生成，手工改它下次生成又会还原；
+# - docs 是复盘笔记（含 lab 练手脚本），不属于交付代码。
+extend-exclude = ["migrations/versions", "docs"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "ASYNC", "S", "RUF"]
@@ -62,6 +104,8 @@ extend-ignore = ["RUF001", "RUF002", "RUF003"]
 # （假 UAT / 演示用 Fernet 派生源 / 假应用密钥），S105/S106 在此为误报；
 # 脚本的真实模式一律从环境读取 LARK_APP_SECRET / LARK_TOKEN_KEY，不硬编码。
 "scripts/demo_lark_binding.py" = ["S105", "S106"]
+# 中文文本夹具是单行长字符串，拆行会改变断言内容，故豁免行长规则（仅此文件）
+"scripts/test_splitter.py" = ["E501"]
 # S105 在本文件为误报：飞书 OAuth 端点 path 常量字面量含 "token"（`/oauth/token`）
 # 被判为「硬编码口令」。该值是公开的接口路径、非机密；真实机密只有从配置读取的
 # app_secret / lark_token_key（均经 SecretStr，绝不硬编码）。

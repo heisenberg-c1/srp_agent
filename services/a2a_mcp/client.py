@@ -126,9 +126,7 @@ class A2AClient:
             raise A2AClientError("远端 AgentCard 不是 JSON 对象")
         return card
 
-    async def call_agent(
-        self, *, base_url: str, agent_id: str, message: str
-    ) -> A2AAgentResult:
+    async def call_agent(self, *, base_url: str, agent_id: str, message: str) -> A2AAgentResult:
         """同步调用：message/send → 非终态则 task/get 轮询至终态（总预算内）。"""
         url = f"{base_url.rstrip('/')}/a2a"
         try:

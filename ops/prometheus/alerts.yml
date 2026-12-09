@@ -1,0 +1,90 @@
+# Prometheus 告警规则
+#
+# 设计原则：**只告警 Langfuse 结构上答不了的事**。凡是"某一次请求为什么慢/为什么错"，
+# 都去 Langfuse 看 trace；这里的规则只回答"服务还健康吗、有没有静默失效"。
+#
+# 每条规则的 expr 都刻意做得**粗粒度**：告警要的是"有没有"，不是"准不准"。
+# 细粒度归因交给 trace。
+
+groups:
+  - name: srp-api
+    rules:
+      # —— 存活 ——
+      # 这是唯一一条 Langfuse 永远给不了的信号：抓不到 = 进程挂了 / 端口不通 /
+      # 观测被关。push 模型（Langfuse）在这里必然沉默，因为发消息的正是死掉的那个。
+      - alert: SrpApiDown
+        expr: up{job="srp-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "api 抓取失败（进程挂了 / 端口不通 / 网络不通）"
+          description: "Prometheus 连续 1 分钟抓不到 {{ $labels.instance }}。"
+
+      # —— 错误率 ——
+      # WHY 用 rate 而不用 srp_error_ratio：后者是**进程生命周期累计**的比值，
+      # 长跑进程里一次事故（比如 50 个错误）会被上万次成功稀释到 0.5%，永远不触发。
+      # 累计口径留给看板"一眼看健康度"，告警必须用时间窗口内的瞬时比例。
+      - alert: SrpHighErrorRate
+        expr: |
+          sum(rate(srp_responses_by_status_total{status="error"}[5m]))
+          /
+          sum(rate(srp_responses_by_status_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "5 分钟错误率 {{ $value | humanizePercentage }}"
+          description: "错误率超过 5%，先去 Langfuse 按 status=error 筛最近 trace 定位。"
+
+      # —— 工具面：拆成「能力」与「表现」两条 ——
+      # WHY 拆：早期只有一条 `SrpNoToolCalls`（有对话但零工具调用），它是**用结果推断能力**，
+      # 而"闲聊不调工具"是正常态 —— 规则无法区分"这轮不需要工具"和"工具集空了"，
+      # 用户安静聊十分钟就会误报。加流量门槛只能减少误报，不能消除。
+      # 正确做法：能力直接测（启动期工具数），表现单独测（运行期失败率）。
+      - alert: SrpToolsUnavailable
+        expr: srp_tools_registered == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "工具集为空——MCP 降级，Agent 只能纯文本作答"
+          description: "启动时从 MCP 加载到 0 个工具（见 agent/tools/factory.py 重试耗尽分支）。检查 tools_mcp / lark_mcp / a2a_mcp 后重启 api。"
+          # 注：纯本地开发若刻意不接 MCP，本规则会常亮 —— 那种环境请注释掉此条。
+
+      - alert: SrpToolFailureRate
+        expr: |
+          sum(rate(srp_tool_status_total{status="error"}[10m]))
+          /
+          sum(rate(srp_tool_status_total[10m])) > 0.2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "工具调用失败率 {{ $value | humanizePercentage }}"
+          description: "工具在跑但失败率高——MCP 运行期故障或工具入参问题。去 Langfuse 按 tool 事件筛具体调用。"
+          # 无工具调用时分母为空 → 表达式无结果 → 不告警（闲聊不会误报）。
+
+      # —— 静默丢数据 ——
+      # 事件 sink 队列满会丢最旧事件，事件表从此不完整（`/api/v1/logs/recent` 会缺条目），
+      # 而请求侧完全正常。这种"数据悄悄少了"只有计数器能发现。
+      - alert: SrpEventSinkDropping
+        expr: increase(srp_event_sink_dropped_total[5m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "事件队列开始丢弃（事件表已不完整）"
+          description: "5 分钟内丢弃 {{ $value }} 条事件，检查 Postgres 写入是否变慢。"
+
+      # —— 慢 ——
+      # 只对交互往返（source=agent）设阈值：HTTP 往返含 SSE 下发，天然更长，
+      # 两者混在一个阈值下会互相误伤（口径见 app/metrics.py 的模块 docstring）。
+      - alert: SrpSlowAgentP95
+        expr: srp_request_duration_seconds{source="agent",quantile="0.95"} > 30
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Agent 交互 P95 超过 30s"
+          description: "持续 10 分钟 P95 > 30s，用 Langfuse 看是哪一段 span 变慢（LLM / 工具 / 检索）。"

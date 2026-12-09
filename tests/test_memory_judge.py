@@ -202,16 +202,12 @@ async def test_judge_log_summarizes_content_fingerprint(
     svc = make_llm_service(
         [
             fake_structured_message(
-                MergeDecisionResult(
-                    verdicts=[CandidateVerdict(index=1, relation=RELATION_OVERLAP)]
-                )
+                MergeDecisionResult(verdicts=[CandidateVerdict(index=1, relation=RELATION_OVERLAP)])
             )
         ]
     )
     with caplog.at_level(logging.INFO, logger="agent.memory.judge"):
-        await MemoryRelationJudge(svc).judge(
-            _item("用户喜欢喝咖啡"), [_item("用户喜欢喝奶茶")]
-        )
+        await MemoryRelationJudge(svc).judge(_item("用户喜欢喝咖啡"), [_item("用户喜欢喝奶茶")])
 
     text = caplog.text
     assert "合并判定" in text

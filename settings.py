@@ -41,6 +41,14 @@ class RuntimeSettings(BaseSettings):
     llm_base_url: str | None = None  # 覆盖预设
     llm_model: str | None = None  # 覆盖预设
 
+    # —— 认证（单机演示：匿名 JWT；见 docs/project-notes/fastapi/06-认证与授权.md）——
+    # 密钥为空时：dev/test 用进程内随机密钥（重启即失效，仅限本机演示）；prod 启动直接失败。
+    # 注意：dev 下不配密钥 → 每次重启换密钥 → 旧 token 全失效 → 前端重取后身份变了
+    # （表现为「历史会话不见了」）。单机演示也建议在 .env 里写死一个。
+    jwt_secret: SecretStr = Field(default_factory=lambda: SecretStr(""))
+    # TTL 默认 30 天：单令牌方案（无 refresh token），401 后由前端重新换发。
+    jwt_ttl_minutes: int = Field(default=43200, ge=1)
+
     # —— FastAPI 服务端口 ——
     api_host: str = "0.0.0.0"  # noqa: S104  # 开发默认监听全部接口，部署时按需收紧
     api_port: int = 8000
@@ -143,6 +151,30 @@ class RuntimeSettings(BaseSettings):
     # LOG_FORMAT：text（默认，人眼可读 + trace 前缀）| json（一行一条，供日志采集）。
     # 未知值由 shared.logging 回退 text —— 日志形态拼错不得让服务起不来。
     log_format: Literal["text", "json"] = "text"
+
+    # —— 限流
+    rate_limit_enabled: bool = True
+    rate_limit_per_minute: int = Field(default=60, ge=1)  # 普通接口 / 身份
+    rate_limit_interactions_per_minute: int = Field(default=20, ge=1)  # 交互接口 / 身份
+    rate_limit_stream_concurrent: int = Field(default=3, ge=1)  # 每身份并发 SSE 上限
+    # 必须带 `async+` 前缀：不带前缀拿到的是同步存储，装配期抛 TypeError。
+    rate_limit_storage_uri: str = "async+memory://"  # prod: async+redis://host:6379/0
+    rate_limit_fail_open: bool = Field(default=True)  # 后端故障时放行
+
+    # —— 幂等（Idempotency-Key）——
+    idempotency_enabled: bool = True
+    idempotency_ttl_s: int = Field(default=300, ge=1)  # 重放窗口（秒）
+
+    # —— SSE 生产级保证 ——
+    # 心跳间隔：取中间层最小空闲超时的 1/3~1/2。有不可控云 LB（30s）时降到 10。
+    sse_heartbeat_seconds: float = Field(default=15.0, gt=0)
+    # 断线宽限期：客户端首次重连延迟(~1s) < grace < 单轮回答时长。越大越费钱，越小越易截断。
+    sse_grace_seconds: float = Field(default=10.0, ge=0)
+    # 终态缓冲保留时长：决定「断线多久内重连还能补看完整答案」。
+    sse_turn_ttl_seconds: float = Field(default=300.0, ge=0)
+    # 单轮缓冲上限（安全阀）：正常回答几 KB，这里防病态输入撑爆内存。
+    sse_turn_max_frames: int = Field(default=4000, ge=1)
+    sse_turn_max_bytes: int = Field(default=2_000_000, ge=1024)
 
     @field_validator("langfuse_environment", "langfuse_release", mode="before")
     @classmethod

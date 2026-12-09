@@ -22,8 +22,15 @@ from agent.errors import SESSION_ERROR_NOT_FOUND, AgentError, SessionError
 logger = logging.getLogger(__name__)
 
 # —— 错误码常量 ——
-AUTH_IDENTITY_REQUIRED = "auth.identity_required"  # 401：缺少/非法 X-User-Id
+AUTH_IDENTITY_REQUIRED = "auth.identity_required"  # 401：缺少 Authorization 凭据
+AUTH_TOKEN_INVALID = "auth.token_invalid"  # noqa: S105  # 401：签名错误 / 结构非法 / 类型不符
+AUTH_TOKEN_EXPIRED = "auth.token_expired"  # noqa: S105  # 401：已过期
 INTERNAL_ERROR = "internal_error"  # 500 兜底：未预期异常（不向客户端泄露细节）
+RATE_LIMITED = "rate.limited"  # 429：请求过于频繁 / 并发连接过多
+RATE_LIMIT_UNAVAILABLE = "rate.unavailable"  # 503：限流后端不可用（fail-closed 时）
+IDEMPOTENCY_KEY_INVALID = "idempotency.key_invalid"  # 400：key 形态非法
+IDEMPOTENCY_IN_PROGRESS = "idempotency.in_progress"  # 409：同 key 正在处理
+IDEMPOTENCY_KEY_REUSED = "idempotency.key_reused"  # 422：同 key 不同内容
 
 
 class APIError(Exception):
@@ -32,11 +39,19 @@ class APIError(Exception):
     用于 ASR 等业务边界错误（`asr.*`）；路由层 / 服务层抛出，异常处理器统一转信封。
     """
 
-    def __init__(self, code: str, message: str, status_code: int = 400) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        status_code: int = 400,
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.status_code = status_code
+        self.headers = headers
 
 
 def error_body(code: str, message: str, path: str) -> dict[str, object]:
@@ -55,6 +70,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=exc.status_code,
             content=error_body(exc.code, exc.message, request.url.path),
+            headers=exc.headers,
         )
 
     @app.exception_handler(SessionError)

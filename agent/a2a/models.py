@@ -37,9 +37,7 @@ class A2ATaskState(StrEnum):
 
 
 # 终态集合：task/get 轮询与 cancel 判定的依据。
-_TERMINAL_STATES = frozenset(
-    {A2ATaskState.COMPLETED, A2ATaskState.FAILED, A2ATaskState.CANCELED}
-)
+_TERMINAL_STATES = frozenset({A2ATaskState.COMPLETED, A2ATaskState.FAILED, A2ATaskState.CANCELED})
 
 
 def is_terminal(state: A2ATaskState) -> bool:

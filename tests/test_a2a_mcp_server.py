@@ -49,9 +49,7 @@ async def tool_client(monkeypatch: Any) -> Client:
 
 async def test_a2a_call_agent_ok(tool_client: Client) -> None:
     """正常调用：结构化 JSON 输出（agent_id/task_id/state/reply）。"""
-    res = await tool_client.call_tool(
-        "a2a_call_agent", {"agent_id": "b", "message": "帮我查一下"}
-    )
+    res = await tool_client.call_tool("a2a_call_agent", {"agent_id": "b", "message": "帮我查一下"})
     assert res.is_error is False
     payload = json.loads(res.content[0].text)
     assert payload == {

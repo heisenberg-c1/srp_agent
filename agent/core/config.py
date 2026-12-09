@@ -71,10 +71,20 @@ class LLMBehaviorConfig(BaseModel):
     temperature: float = 0.0
     # completion 上限兜底。WHY 不能留 None：部分兼容端点（实测阿里云 MaaS +
     # deepseek-v4.1-flash）在特定 schema 形态下会**失控生成到端点默认上限 8192**，
-    # 单次请求耗时 60s+ 直接撞 `request_timeout` → 触发重试 → 单节点卡 120~180s。
+    # 单次请求 60s+ 直接撞超时 → 触发重试 → 单节点卡 120~180s。
     # 结构化输出正常只需 ~100-400 token，2048 留足余量同时把失控代价压到秒级。
     max_tokens: int | None = Field(default=_DEFAULT_STRUCTURED_MAX_TOKENS, ge=1)
-    request_timeout: float = 60.0
+
+    # —— LLM 超时：httpx 四维分开配（传 float 会被当成四维同值，见 agent/llm.py）——
+    connect_timeout: float = Field(default=5.0, gt=0.0)  # TCP+TLS 握手
+    read_timeout: float = Field(default=60.0, gt=0.0)  # inter-byte（保活可重置，只作兜底）
+    write_timeout: float = Field(default=10.0, gt=0.0)  # 发请求头/体
+    pool_timeout: float = Field(default=5.0, gt=0.0)  # 等空闲连接
+    # 块间隔（首块也走这道闸）：langchain-openai 按「解析后的 chunk」计时，保活骗不过它。
+    stream_chunk_timeout: float = Field(default=30.0, gt=0.0)
+    # 单次调用总时长：唯一能兜住「重试 × 每次超时」的闸（httpx 四维是每次请求各自计时）。
+    total_timeout: float = Field(default=120.0, gt=0.0)
+
     max_retries: int = Field(default=2, ge=0)
     # langchain-openai >= 0.3 默认 method 是 json_schema，DeepSeek 会拒绝
     # function_calling 是 DeepSeek / Qwen / 任意兼容端点最广的公共能力。
@@ -227,13 +237,27 @@ class ClarifyConfig(BaseModel):
 class MCPToolsConfig(BaseModel):
     """MCP 工具接入护栏行为（MCP 服务地址属运行环境，见根 settings.py）。
 
-    超时/重试在 MCP 客户端连接配置（langchain-mcp-adapters）生效，不由图内节点承担；
-    `mcp_max_content_chars` 供响应适配层截断 ToolMessage 内容（长度上限护栏）。
+    超时按 server 分别取值：`mcp_timeout_overrides` 优先，未登记走 `mcp_timeout_s`。
+    WHY 不统一一个值：客户端超时是「我最多等多久」，服务端另有「我最多干多久」
+    （lark-cli 30s、a2a 120s）；客户端更短会让服务端配置永不触发，且它在客户端
+    放弃后继续烧资源。故每项必须 > 对应服务端预算 + 余量。
+
+    `mcp_max_content_chars` 供响应适配层截断 ToolMessage 内容（长度上限护栏）；
     所有工具一律经 MCP 客户端接入，无进程内本地工具直连。
     """
 
-    mcp_timeout_s: float = 10.0  # MCP 客户端连接/调用超时（默认 10s）
-    mcp_max_retries: int = Field(default=2, ge=0)  # MCP 调用重试上限
+    # 未登记 server 的兜底值（新增服务零改动即可用）。
+    mcp_timeout_s: float = Field(default=10.0, gt=0)
+    # 按 server_name 覆盖；值须大于对应服务端自有预算。
+    mcp_timeout_overrides: dict[str, float] = Field(
+        default_factory=lambda: {
+            "tools_mcp": 5.0,  # 纯函数，无 I/O
+            "rag": 15.0,  # 检索本身很快，余量留给子进程启动
+            "lark_mcp": 40.0,  # > LARK_CLI_TIMEOUT_S(30)
+            "a2a_mcp": 150.0,  # > A2A_REQUEST_TIMEOUT_S(120)
+        }
+    )
+    mcp_max_retries: int = Field(default=2, ge=0)  # get_tools 阶段的有限重试
     mcp_max_content_chars: int = Field(default=10_000, ge=1)  # 工具返回内容长度上限
 
 

@@ -38,7 +38,7 @@ Vue 3 + Three.js 前端  ←→  FastAPI 交互服务（SSE）  ←→  LangChai
 
 | 服务 | 工具 | 门控 |
 |---|---|---|
-| `tools_mcp` | `current_datetime`、`calculate` | 始终登记 |
+| `tools_mcp` | `current_datetime` | 始终登记 |
 | `lark_mcp` | 飞书 IM / 日程 / 任务 / 文档 / 通讯录 5 个工具 + 账号绑定 4 个工具 | `LARK_CLI_ENABLED` 且命令探测成功（HTTP 形态不做本地探测）；飞书身份按 `user_id` 隔离，凭据加密落库 |
 | `a2a_mcp` | `a2a_call_agent`（调用远端 A2A 智能体） | `A2A_MCP_ENABLED` 且远端注册表非空（空表即不登记，零回归） |
 

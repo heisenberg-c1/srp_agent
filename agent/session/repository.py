@@ -16,11 +16,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 from sqlalchemy import DateTime, Index, Text, select
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
-from sqlalchemy.pool import StaticPool
 
 from agent.session.models import SessionContext
+from shared.db import new_engine
+from shared.schema import schema_managed_by_alembic
 
 # 会话列表查询（WHERE user_id + ORDER BY created_at DESC）的复合索引名。
 SESSION_USER_CREATED_INDEX = "ix_sessions_user_created"
@@ -88,8 +89,9 @@ class SQLAlchemySessionRepository:
         engine: AsyncEngine | None = None,
     ) -> None:
         """构造仓库。显式传 engine 覆盖 DSN（测试隔离用），否则按 database_url 建 engine。"""
-        self._engine = engine or _build_engine(database_url)
+        self._engine = engine or new_engine(database_url)
         self._session_factory = async_sessionmaker(self._engine, expire_on_commit=False)
+        self._owns_engine = engine is None
 
     async def create(self, ctx: SessionContext, *, ttl_minutes: int | None = None) -> None:
         """登记一条会话元数据；TTL 折算为 expires_at 落库（NULL 表示永不过期）。"""
@@ -145,13 +147,16 @@ class SQLAlchemySessionRepository:
             return True
 
     async def setup(self) -> None:
-        """幂等建表（`create_all` 仅在缺表时执行），装配期调用一次。"""
+        """建表（装配期调用一次）：Postgres 由 Alembic 负责，SQLite 仍 create_all。"""
+        if schema_managed_by_alembic(self._engine):
+            return
         async with self._engine.begin() as conn:
             await conn.run_sync(_Base.metadata.create_all)
 
     async def aclose(self) -> None:
         """关闭连接池（进程退出 / 测试收尾）。"""
-        await self._engine.dispose()
+        if self._owns_engine:
+            await self._engine.dispose()
 
     # —— 私有辅助 ——
 
@@ -181,32 +186,12 @@ def _to_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-def _build_engine(database_url: str | None) -> AsyncEngine:
-    """按 DSN 有无构造异步 engine：无 → SQLite memory；有 → Postgres（psycopg 异步驱动）。
-
-    WHY StaticPool + check_same_thread=False：`:memory:` 数据库与连接一一对应，默认
-    连接池换连接即「换库」导致数据消失；StaticPool 固定单连接且允许跨线程共享，
-    保证 dev 单进程内语义一致。
-    """
-    if database_url is None:
-        return create_async_engine(
-            "sqlite+aiosqlite:///:memory:",
-            poolclass=StaticPool,
-            connect_args={"check_same_thread": False},
-        )
-    # DSN 统一转 postgresql+psycopg 方言（兼容 postgres:// 别名），复用 psycopg[binary]。
-    url = database_url
-    if url.startswith("postgresql://"):
-        url = url.replace("postgresql://", "postgresql+psycopg://", 1)
-    elif url.startswith("postgres://"):
-        url = url.replace("postgres://", "postgresql+psycopg://", 1)
-    return create_async_engine(url)
-
-
-def build_session_repository(database_url: str | None = None) -> SQLAlchemySessionRepository:
+def build_session_repository(
+    database_url: str | None = None, *, engine: AsyncEngine | None = None
+) -> SQLAlchemySessionRepository:
     """统一构造会话仓库：有 DSN → Postgres；无 → SQLite memory（镜像记忆后端的 DSN 裁决）。
 
     WHY 独立于 build_memory_backends：会话仓库不依赖记忆后端，任何装配入口
     （demo / app / factory）均可独立构造并注入 SessionManager。
     """
-    return SQLAlchemySessionRepository(database_url)
+    return SQLAlchemySessionRepository(database_url, engine=engine)

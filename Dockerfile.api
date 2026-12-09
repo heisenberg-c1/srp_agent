@@ -65,6 +65,8 @@ COPY services/lark_mcp ./services/lark_mcp
 COPY services/a2a_mcp ./services/a2a_mcp
 COPY shared ./shared
 COPY settings.py main.py ./
+COPY alembic.ini ./
+COPY migrations ./migrations
 
 # API 端口
 EXPOSE 8000

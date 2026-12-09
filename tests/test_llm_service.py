@@ -391,10 +391,7 @@ async def test_ainvoke_structured_repairs_truncated_args() -> None:
 
 async def test_ainvoke_structured_repairs_truncated_args_keeps_raw_newlines() -> None:
     """截断点之前的完整字符串值若含裸控制字符（模型未转义的换行）→ strict=False 口径可解析。"""
-    truncated = (
-        '{"memories": [{"content": "第一行\n第二行", '
-        '"worth_reason": "依据\n\n\n\n\n'
-    )
+    truncated = '{"memories": [{"content": "第一行\n第二行", "worth_reason": "依据\n\n\n\n\n'
     cfg = LLMConfig(api_key=SecretStr("sk-x"))
     service = LLMService(config=cfg, chat_model=_fake_invalid_tool_call_model(truncated))
     result = await service.ainvoke_structured(DemoResult, "hi")

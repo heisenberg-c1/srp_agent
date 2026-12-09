@@ -1,0 +1,26 @@
+# Prometheus 抓取配置
+#
+# 只抓 api 一个 target：
+#   - 三个 MCP 服务暴露的是 /health（不是 exposition 格式），抓它们会被解析失败判成
+#     down，制造假告警。MCP 的死活由 `SrpNoToolCalls` 告警间接覆盖（「有对话但零工具
+#     调用」= 症状），这比逐个探活更贴近真实影响。
+#   - 单实例部署，无需服务发现，静态配置即可。
+#
+# 路径是 `/metrics/prometheus` 而非 `/metrics`：后者返回 JSON（人读/答辩用），
+# 前者才是 Prometheus 文本格式。两个端点同源同数据，只是序列化不同。
+
+global:
+  # 15s 是抓取间隔的经验值：足够密（P95 抖动不会漏），又不至于让单机产生可观测负载。
+  scrape_interval: 15s
+  # 评估间隔与抓取一致：告警规则的求值频率不需要比数据产生更快。
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  - job_name: srp-api
+    metrics_path: /metrics/prometheus
+    static_configs:
+      # `api` 是 compose 服务名（容器内 DNS），不是 localhost。
+      - targets: ["api:8000"]

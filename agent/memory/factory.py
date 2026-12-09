@@ -1,9 +1,9 @@
 """记忆存储工厂：按配置构造 langgraph BaseStore / checkpointer（dev/prod 切换点）。
 
 对外只暴露统一入口 `build_memory_backends`：传入 `database_url` 则构造
-AsyncPostgresStore + AsyncPostgresSaver（prod，各自连接池），无则降级 InMemoryStore
-（checkpointer=None，由 graph 编译默认 MemorySaver）。会话元数据由 `agent/session`
-模块自装（`build_session_backend`，独立 `sessions` 表），本模块不再装配。
+AsyncPostgresStore + AsyncPostgresSaver（prod，各自一条独立连接），无则降级
+InMemoryStore（checkpointer=None，由 graph 编译默认 MemorySaver）。会话元数据由
+`agent/session` 模块自装（`build_session_backend`，独立 `sessions` 表），本模块不再装配。
 构造细节全部私有，后续换库/新增后端只需改本模块，调用方不变。
 """
 
@@ -21,6 +21,7 @@ from langgraph.store.memory import InMemoryStore
 from langgraph.store.postgres.aio import AsyncPostgresStore
 
 from agent.core.config import AgentFrameworkConfig
+from shared.db import libpq_dsn
 from shared.embeddings import EmbeddingsFactory
 
 
@@ -89,11 +90,18 @@ async def _build_postgres_backends(
     实例，`.setup()` 幂等建表，首次运行自动完成。`index` 非 None 时语义检索底座生效：
     `.setup()` 会建 pgvector 扩展 + `store_vectors` 表 + HNSW 索引（见 P1.md §2.1）。
     会话元数据由 `agent/session` 自装，落在独立 `sessions` 表（不经本工厂）。
+
+    DSN 必须先经 `normalize_dsn()`：这两个 API 只接受连接串、不暴露任何连接参数，
+    Postgres 的超时护栏只能随 DSN 进来（见 `shared/db.py` 模块 docstring）。
+    但**不能直接喂 `normalize_dsn()` 的结果**：它产出 SQLAlchemy URL（`+psycopg` 方言），
+    而 `from_conn_string` 内部把串原样交给 `psycopg.connect` —— libpq 不认方言标记，
+    会报 `invalid connection option`。故走 `libpq_dsn()`：同一套护栏，libpq 形态。
     """
-    store_cm = AsyncPostgresStore.from_conn_string(database_url, index=index)
+    dsn = libpq_dsn(database_url) or database_url
+    store_cm = AsyncPostgresStore.from_conn_string(dsn, index=index)
     store = await store_cm.__aenter__()
     try:
-        saver_cm = AsyncPostgresSaver.from_conn_string(database_url)
+        saver_cm = AsyncPostgresSaver.from_conn_string(dsn)
         saver = await saver_cm.__aenter__()
     except BaseException:
         await store_cm.__aexit__(None, None, None)

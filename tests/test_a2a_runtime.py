@@ -88,9 +88,7 @@ async def test_unregistered_peer_rejected(api_runtime_factory: Any) -> None:
 
 async def test_disabled_peer_rejected(api_runtime_factory: Any) -> None:
     """已登记但禁用的 peer 同样拒绝。"""
-    runtime = await _make_runtime(
-        api_runtime_factory, peers=[A2APeer(id=PEER_ID, enabled=False)]
-    )
+    runtime = await _make_runtime(api_runtime_factory, peers=[A2APeer(id=PEER_ID, enabled=False)])
     try:
         with pytest.raises(A2AProtocolError):
             await runtime.run_a2a_task(peer_id=PEER_ID, text="你好")

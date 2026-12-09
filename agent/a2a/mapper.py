@@ -133,9 +133,7 @@ def progress_frame(
         )
     else:  # 防御：未知事件类型不外发
         update = status_update(task_id=task_id, session_id=session_id)
-    return result_response(
-        request_id, update.model_dump(mode="json")
-    ).model_dump(mode="json")
+    return result_response(request_id, update.model_dump(mode="json")).model_dump(mode="json")
 
 
 def accepted_frame(

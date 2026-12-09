@@ -82,7 +82,7 @@ def build_iat_url(
 async def transcribe_pcm_file(path: str | Path) -> str:
     """识别 16kHz/16bit/单声道 PCM 文件，返回转写文本。"""
     pcm_path = Path(path)
-    if not pcm_path.exists():
+    if not pcm_path.exists():  # noqa: ASYNC240  # 单次 stat，微秒级，不值得换 anyio.Path
         raise APIError(ASR_FILE_NOT_FOUND, f"音频文件不存在: {pcm_path}", status_code=400)
 
     settings = get_settings()
@@ -97,7 +97,7 @@ async def transcribe_pcm_file(path: str | Path) -> str:
             try:
                 await _send_pcm_chunks(websocket, pcm_path, app_id=app_id)
                 await asyncio.wait_for(receiver, timeout=20)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 receiver.cancel()
             finally:
                 if receiver.done():

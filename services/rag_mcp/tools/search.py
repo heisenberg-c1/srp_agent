@@ -86,8 +86,7 @@ def build_rag_pipeline(
         )
     except Exception as exc:
         raise RAGServiceInitializationError(
-            "Failed to initialize the RAG embedding client: "
-            f"{type(exc).__name__}"
+            f"Failed to initialize the RAG embedding client: {type(exc).__name__}"
         ) from None
 
     bm25 = BM25Retriever(bundle.chunks)
@@ -124,8 +123,7 @@ def search_knowledge(query: StrictQuery, top_k: StrictTopK = 5) -> SearchKnowled
         raise ValueError("top_k must be a positive integer")
     if top_k > _rag_settings.rag_max_candidates:
         raise ValueError(
-            f"top_k must not exceed RAG_MAX_CANDIDATES "
-            f"({_rag_settings.rag_max_candidates})"
+            f"top_k must not exceed RAG_MAX_CANDIDATES ({_rag_settings.rag_max_candidates})"
         )
 
     chunks = _pipeline.search(query=query, top_k=top_k)

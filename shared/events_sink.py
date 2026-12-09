@@ -23,6 +23,8 @@ import logging
 import threading
 from typing import Any
 
+from sqlalchemy.ext.asyncio import AsyncEngine
+
 from shared.events_store import EventRepository, build_event_repository
 from shared.logging import LogEvent
 
@@ -123,14 +125,12 @@ class EventStoreSink:
         self._ready.wait(timeout=self._drain_timeout_s)
 
     async def aclose(self) -> None:
-        """先 `stop()`（排干队列 + 停写线程），再关仓库连接池（幂等）。
+        """排干队列并停写线程（幂等）。
 
-        排干语义：消费循环收到哨兵后**立即返回**（哨兵只可能在「上一条已写入」之后被
-        `await queue.get()` 取出），故线程 join 成功即代表队列已空、已写尽。
+        WHY 不再关仓库连接池：引擎由装配层 `dispose_all()` 统一释放（`_owns_engine`
+        已让 `repository.aclose()` 成为空操作）。本方法只负责自己 start 出来的线程。
         """
         await self.stop()
-        # 无论是否 start 过都要关连接池（否则 aiosqlite/asyncpg 会留资源告警）。
-        await self._repository.aclose()
 
     async def stop(self) -> None:
         """停写线程：投哨兵 → 等线程退出（队列已排干）。不关仓库（多 sink 共享时用）。"""
@@ -211,6 +211,7 @@ def build_event_sink(
     database_url: str | None = None,
     *,
     repository: EventRepository | None = None,
+    engine: AsyncEngine | None = None,
     **kwargs: Any,
 ) -> tuple[EventStoreSink, EventRepository]:
     """构造「sink + 仓库」并返回两者：路由读库、sink 写库，共享同一仓库实例。
@@ -219,5 +220,5 @@ def build_event_sink(
     分别构造两个仓库在 SQLite memory 下会各自拿到**独立的空库**（`StaticPool` 每实例
     一条连接），表现为「接口永远查不到刚发生的事件」。
     """
-    resolved = repository or build_event_repository(database_url)
+    resolved = repository or build_event_repository(database_url, engine=engine)
     return EventStoreSink(resolved, **kwargs), resolved

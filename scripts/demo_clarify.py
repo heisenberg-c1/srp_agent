@@ -2,8 +2,8 @@
 
 触发源①（意图低置信）：模糊请求 → CHAT 低置信 → `clarify` 节点（CLARIFYING →
 `finished_reason=needs_clarification` + options，前端可渲染选项按钮）；
-触发源②（工具参数缺失）：请求调用带必填参数 `expression` 的 `calculate` 工具但未提供
-参数 → `tool_error.missing_argument` → `clarify`（替代降级道歉）。
+触发源②（工具参数缺失）：请求调用带必填参数的工具但未提供参数 →
+`tool_error.missing_argument` → `clarify`（替代降级道歉）。
 
 注意：意图/澄清内容由真实 LLM 生成，非确定性——若某问被判成高置信 CHAT（未走澄清）、
 或模型直接补全了工具参数（未触发缺失），脚本会如实打印实际 finished_reason 并继续
@@ -37,7 +37,7 @@ from settings import RuntimeSettings, configure_logging, get_settings
 
 logger = logging.getLogger(__name__)
 
-# 演示问题：① 模糊请求（意图低置信 → 澄清）；② 缺参数的工具请求（missing_argument → 澄清）。
+# 演示问题：① 模糊请求（意图低置信 → 澄清）；② 计算请求（calculate 已下线，现走普通对话）。
 DEMO_QUESTIONS = [
     "就是那个，你懂的，帮我看看呗",
     "帮我算一下",

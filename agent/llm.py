@@ -7,11 +7,13 @@ Provider 无关：经 langchain-openai 的 ChatOpenAI 包装任意 OpenAI 兼容
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import Any, Literal, TypeVar
 
+import httpx
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.runnables import Runnable, RunnableConfig
@@ -24,6 +26,7 @@ from agent.errors import (
     LLM_ERROR_AUTH,
     LLM_ERROR_CONSTRUCTION,
     LLM_ERROR_REQUEST,
+    LLM_ERROR_TIMEOUT,
     LLMError,
 )
 
@@ -120,9 +123,7 @@ def _balanced_json(prefix: str) -> str | None:
         return None
 
 
-def _salvage_truncated_args[S: BaseModel](
-    raw: BaseMessage | None, schema: type[S]
-) -> S | None:
+def _salvage_truncated_args[S: BaseModel](raw: BaseMessage | None, schema: type[S]) -> S | None:
     """从被截断的 tool_call 参数中抢救结构化输出（宁漏不误丢的解析侧兜底）。
 
     触发场景（实测）：模型在某个字符串字段写完后滑入回声循环（连发换行/重复句），
@@ -215,7 +216,13 @@ class LLMService:
                 base_url=cfg.effective_base_url,
                 temperature=cfg.temperature,
                 max_tokens=cfg.max_tokens,
-                timeout=cfg.request_timeout,
+                timeout=httpx.Timeout(
+                    connect=cfg.connect_timeout,
+                    read=cfg.read_timeout,
+                    write=cfg.write_timeout,
+                    pool=cfg.pool_timeout,
+                ),
+                stream_chunk_timeout=cfg.stream_chunk_timeout,
                 max_retries=cfg.max_retries,
                 extra_body=extra_body,
             )
@@ -268,8 +275,12 @@ class LLMService:
         `merge_ai_message_chunks` 还原等价 AIMessage 后沿用原路由判定。
         """
         try:
-            async for chunk in self.tool_model(tools).astream(prompt):
-                yield chunk
+            async with asyncio.timeout(self._config.total_timeout):
+                async for chunk in self.tool_model(tools).astream(prompt):
+                    yield chunk
+        except TimeoutError as exc:
+            logger.warning("工具选择调用超时: %s", exc)
+            raise LLMError(LLM_ERROR_TIMEOUT, f"LLM 工具选择调用超时: {exc}") from exc
         except Exception as exc:
             logger.warning("工具选择流式调用失败: %s", exc)
             raise LLMError(LLM_ERROR_REQUEST, f"LLM 工具选择调用失败: {exc}") from exc
@@ -318,9 +329,18 @@ class LLMService:
         必须经此显式传 config 才能挂上回调被 Langfuse 跟踪（O3）。
         """
         try:
-            bundle = await self.structured_model(schema, include_raw=True).ainvoke(
-                prompt, config=config
+            async with asyncio.timeout(self._config.total_timeout):
+                bundle = await self.structured_model(schema, include_raw=True).ainvoke(
+                    prompt, config=config
+                )
+        except TimeoutError as exc:
+            logger.warning(
+                "结构化输出调用超时（>%.0fs）：%s", self._config.total_timeout, schema.__name__
             )
+            raise LLMError(
+                LLM_ERROR_TIMEOUT,
+                f"LLM 结构化输出超过 {self._config.total_timeout:.0f}s",
+            ) from exc
         except Exception as exc:
             logger.warning("结构化输出调用失败: %s", exc)
             raise LLMError(LLM_ERROR_REQUEST, f"LLM 结构化输出调用失败: {exc}") from exc
@@ -350,10 +370,14 @@ class LLMService:
         通道均依赖真实流式事件）。
         """
         try:
-            async for chunk in self.chat_model.astream(prompt):
-                content = chunk.content
-                if isinstance(content, str) and content:
-                    yield content
+            async with asyncio.timeout(self._config.total_timeout):
+                async for chunk in self.chat_model.astream(prompt):
+                    content = chunk.content
+                    if isinstance(content, str) and content:
+                        yield content
+        except TimeoutError as exc:
+            logger.warning("文本生成超时: %s", exc)
+            raise LLMError(LLM_ERROR_TIMEOUT, f"LLM 文本生成超时: {exc}") from exc
         except Exception as exc:
             logger.warning("文本生成失败: %s", exc)
             raise LLMError(LLM_ERROR_REQUEST, f"LLM 文本生成失败: {exc}") from exc

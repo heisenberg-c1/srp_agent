@@ -93,9 +93,7 @@ async def main() -> None:
                     logger.info("回答(%s): %s", resp.finished_reason, resp.reply)
                     for record in resp.tool_trace:
                         ok = record.result.ok if record.result is not None else None
-                        logger.info(
-                            "  [trace] %s → %s", record.tool_name, "ok" if ok else "error"
-                        )
+                        logger.info("  [trace] %s → %s", record.tool_name, "ok" if ok else "error")
     finally:
         await runtime.aclose()
 

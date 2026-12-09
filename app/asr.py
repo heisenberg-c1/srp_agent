@@ -39,7 +39,7 @@ async def transcribe_audio(audio: UploadFile | None, transcript: str | None = No
         try:
             return await transcribe_pcm_file(temp_path)
         finally:
-            Path(temp_path).unlink(missing_ok=True)
+            Path(temp_path).unlink(missing_ok=True)  # noqa: ASYNC240  # 单次 unlink，微秒级
 
     raise APIError(
         code="asr.unsupported_audio_format",

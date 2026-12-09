@@ -46,9 +46,8 @@ from shared.logging import (
     current_trace_id,
     current_user_id,
 )
-from tests.conftest import chat_turn_messages
+from tests.conftest import bearer_headers, chat_turn_messages
 
-HEADERS = {"X-User-Id": "demo-user"}
 CHAT_URL = "/api/v1/interactions/text"
 STREAM_URL = "/api/v1/interactions/text/stream"
 
@@ -82,7 +81,9 @@ async def test_middleware_echoes_inbound_request_id(api_app_factory: Any) -> Non
     try:
         async with _client(app) as client:
             resp = await client.post(
-                CHAT_URL, headers={**HEADERS, "X-Request-Id": "req-caller-1"}, json={"text": "hi"}
+                CHAT_URL,
+                headers={**bearer_headers(), "X-Request-Id": "req-caller-1"},
+                json={"text": "hi"},
             )
         assert resp.status_code == 200
         assert resp.headers[REQUEST_ID_HEADER_OUT] == "req-caller-1"
@@ -95,7 +96,7 @@ async def test_middleware_generates_request_id_when_absent(api_app_factory: Any)
     app, runtime = await api_app_factory(chat_turn_messages(Intent.CHAT, "你好"))
     try:
         async with _client(app) as client:
-            resp = await client.post(CHAT_URL, headers=HEADERS, json={"text": "hi"})
+            resp = await client.post(CHAT_URL, headers=bearer_headers(), json={"text": "hi"})
         assert resp.status_code == 200
         trace_id = resp.headers[REQUEST_ID_HEADER_OUT]
         assert trace_id.startswith("req_") and len(trace_id) > 8
@@ -113,7 +114,9 @@ async def test_trace_id_appears_in_log_lines(
     try:
         async with _client(app) as client:
             await client.post(
-                CHAT_URL, headers={**HEADERS, "X-Request-Id": "req-grep-me"}, json={"text": "hi"}
+                CHAT_URL,
+                headers={**bearer_headers(), "X-Request-Id": "req-grep-me"},
+                json={"text": "hi"},
             )
     finally:
         await runtime.aclose()
@@ -136,7 +139,9 @@ async def test_structured_events_carry_trace_session_user(
     try:
         async with _client(app) as client:
             resp = await client.post(
-                CHAT_URL, headers={**HEADERS, "X-Request-Id": "req-evt-1"}, json={"text": "hi"}
+                CHAT_URL,
+                headers={**bearer_headers(), "X-Request-Id": "req-evt-1"},
+                json={"text": "hi"},
             )
         session_id = resp.json()["session_id"]
     finally:
@@ -158,7 +163,7 @@ async def test_context_is_reset_after_request(
     app, runtime = await api_app_factory(chat_turn_messages(Intent.CHAT, "你好"))
     try:
         async with _client(app) as client:
-            await client.post(CHAT_URL, headers=HEADERS, json={"text": "hi"})
+            await client.post(CHAT_URL, headers=bearer_headers(), json={"text": "hi"})
         assert current_trace_id() is None
         assert current_session_id() is None
         assert current_user_id() is None
@@ -173,7 +178,9 @@ async def test_sse_stream_events_carry_session(api_app_factory: Any) -> None:
     try:
         async with _client(app) as client:
             resp = await client.post(
-                STREAM_URL, headers={**HEADERS, "X-Request-Id": "req-sse-1"}, json={"text": "hi"}
+                STREAM_URL,
+                headers={**bearer_headers(), "X-Request-Id": "req-sse-1"},
+                json={"text": "hi"},
             )
         assert resp.status_code == 200
     finally:
@@ -190,7 +197,7 @@ async def test_middleware_records_error_status(api_app_factory: Any) -> None:
     listener = RecordingListener().install()
     try:
         async with _client(app) as client:
-            resp = await client.post(CHAT_URL, json={"text": "hi"})  # 缺 X-User-Id → 401
+            resp = await client.post(CHAT_URL, json={"text": "hi"})  # 缺 Authorization → 401
         assert resp.status_code == 401
     finally:
         listener.uninstall()
@@ -199,6 +206,32 @@ async def test_middleware_records_error_status(api_app_factory: Any) -> None:
     assert finished and finished[-1].status == "error"
     assert finished[-1].code == "status_401"
     assert current_trace_id() is None
+
+
+async def test_finished_ignores_client_session_header(
+    api_app_factory: Any, _event_listener: RecordingListener
+) -> None:
+    """客户端自报的 `X-Session-Id` 只作 `request.received` 的线索，不得进入收尾事件。
+
+    WHY 必须分开：`X-Session-Id` 是外部输入，路由没解析过就采信，等于让
+    `request.finished` 的会话维度可被伪造成任意 id —— 按会话聚合时会掺进不存在的会话。
+    本用例走 `GET /sessions`（不解析任何会话），因此收尾事件的 session 必须为空。
+    """
+    app, runtime = await api_app_factory([])
+    try:
+        async with _client(app) as client:
+            resp = await client.get(
+                "/api/v1/sessions",
+                headers={**bearer_headers(), "X-Session-Id": "forged-session"},
+            )
+        assert resp.status_code == 200
+    finally:
+        await runtime.aclose()
+
+    received = _event_listener.find(EVENT_REQUEST_RECEIVED)
+    finished = _event_listener.find(EVENT_REQUEST_FINISHED)
+    assert received and received[-1].session_id == "forged-session", "入口线索应保留"
+    assert finished and finished[-1].session_id is None, "收尾事件不得采信客户端自报会话"
 
 
 def test_middleware_passes_through_non_http_scope() -> None:

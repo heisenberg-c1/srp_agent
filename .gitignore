@@ -44,5 +44,16 @@ eval_reports/
 # /scripts
 # /tests
 
+# 幂等键存储（dev 无 DATABASE_URL 时的文件型 SQLite，见 shared/idempotency.py）
+.idempotency.db
+.idempotency.db-journal
+.idempotency.db-wal
+.idempotency.db-shm
 # RAG generated indexes
 services/rag_mcp/knowledge/index/
+
+# 覆盖率产物（`pytest --cov` 在本地与 CI 生成，属运行结果不入库）
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/

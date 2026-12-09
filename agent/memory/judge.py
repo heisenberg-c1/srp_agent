@@ -73,9 +73,7 @@ relation 为三分类之一，reason 简述判定依据（一句话，说明你�
   → {"index": 1, "relation": "not_duplicate", "reason": "不同对象"}"""
 
 
-def _verdict_summary(
-    verdicts: Sequence[CandidateVerdict], candidates: Sequence[MemoryItem]
-) -> str:
+def _verdict_summary(verdicts: Sequence[CandidateVerdict], candidates: Sequence[MemoryItem]) -> str:
     """把 verdicts 折叠为紧凑审计摘要（index→候选指纹→relation），供保存端日志观测。
 
     WHY 独立 helper：日志是持久化过程的唯一可观测窗口（judge 不落库、不参与召回），
@@ -126,7 +124,9 @@ class MemoryRelationJudge:
             return []
         if result is None:
             # 无工具调用时 with_structured_output 返回 None 而非抛错，必须显式守卫。
-            logger.warning("记忆合并判定无有效结构化产出（未产出工具调用或截断后无法修复），跳过本轮判定")
+            logger.warning(
+                "记忆合并判定无有效结构化产出（未产出工具调用或截断后无法修复），跳过本轮判定"
+            )
             return []
         verdicts = self._validate(result.verdicts, len(candidates))
         logger.info(
