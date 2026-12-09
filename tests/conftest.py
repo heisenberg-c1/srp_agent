@@ -541,7 +541,15 @@ def api_app_factory(api_runtime_factory: Callable[..., Any], tmp_path: Path) -> 
         tools: list[BaseTool] | None = None,
     ) -> tuple[Any, AgentRuntime]:
         runtime = await api_runtime_factory(messages, tools=tools)
-        repository = build_event_repository(None)
+        # 事件库用**文件型**而非 `:memory:`：sink 在独立线程的独立事件循环里写，测试
+        # 在主循环里轮询读。`:memory:` 走 StaticPool（全仓库仅一条连接），这条连接被
+        # 两个事件循环共用时，写侧会在读侧密集轮询下拿不到连接而挂起 —— 表现为 CI
+        # 上 `test_recent_returns_events_of_real_request` 偶发 15s 超时（Linux 更易
+        # 触发，Windows 时序恰好错开）。文件型走 QueuePool，读写各持一条连接，由
+        # SQLite 自身的文件锁仲裁，跨循环共用同一适配器的问题随之消失。
+        repository = build_event_repository(
+            f"sqlite+aiosqlite:///{tmp_path / f'events-{len(sinks)}.db'}"
+        )
         await repository.setup()
         sink = EventStoreSink(repository)
         idem_store = build_idempotency_store(
