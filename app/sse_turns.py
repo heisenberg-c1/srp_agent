@@ -41,24 +41,28 @@ TERMINAL_DONE: Final = "done"
 TERMINAL_ERROR: Final = "error"
 TERMINAL_INTERRUPTED: Final = "interrupted"
 
+
 class TurnNotFound(LookupError):
     """turn 不存在或已被 TTL 回收（重连端点的 404 来源）。"""
+
 
 @dataclass(slots=True, frozen=True)
 class TurnFrame:
     """一帧已生成的业务数据。"""
+
     seq: int
     event: str
     payload: Any
 
+
 class Turn:
-    
     """一轮生成的状态：帧缓冲 + 订阅计数 + 生命周期裁决。
 
     线程模型：全部在事件循环内单线程访问，故不加锁。`_changed` 是「有新帧/已关闭」
     的广播信号，用 Event 而不是 Queue —— 多个订阅者各持游标，Queue 的「消费即消失」
     语义不适用。
     """
+
     def __init__(
         self,
         turn_id: str,
@@ -142,6 +146,7 @@ class Turn:
         self._changed.clear()
         return True
 
+
 def _size(payload: Any) -> int:
     """载荷字节数的近似值（缓冲上限只需量级正确，不追求精确序列化开销）。"""
     if isinstance(payload, str):
@@ -197,6 +202,7 @@ class Subscription:
         self._released = True
         self._registry._on_release(self._turn)
 
+
 class TurnRegistry:
     """进程级 turn 表。单 worker 部署下够用"""
 
@@ -241,9 +247,7 @@ class TurnRegistry:
             clock=self._clock,
         )
         self._turns[turn.id] = turn
-        turn.task = asyncio.create_task(
-            self._produce(turn, factory), name=f"sse-turn:{turn.id}"
-        )
+        turn.task = asyncio.create_task(self._produce(turn, factory), name=f"sse-turn:{turn.id}")
         self._ensure_reaper()
         return turn
 

@@ -99,9 +99,7 @@ class IdempotencyService:
             )
         return None
 
-    async def complete(
-        self, *, key: str, user_id: str, response: dict[str, Any]
-    ) -> None:
+    async def complete(self, *, key: str, user_id: str, response: dict[str, Any]) -> None:
         if self._store is None:
             return
         await self._store.complete(key=_scoped(key, user_id), response=response)

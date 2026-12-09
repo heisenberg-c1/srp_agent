@@ -33,8 +33,6 @@ IDEMPOTENCY_IN_PROGRESS = "idempotency.in_progress"  # 409：同 key 正在处�
 IDEMPOTENCY_KEY_REUSED = "idempotency.key_reused"  # 422：同 key 不同内容
 
 
-
-
 class APIError(Exception):
     """app 层可返回给前端的统一异常（携带 HTTP 状态码 + 错误码）。
 

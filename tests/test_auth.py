@@ -108,9 +108,7 @@ async def test_invalid_signature_401(api_app_factory: Any) -> None:
     app, runtime = await api_app_factory([])
     try:
         async with await _client(app) as client:
-            resp = await client.get(
-                SESSIONS_URL, headers={"Authorization": f"Bearer {token}x"}
-            )
+            resp = await client.get(SESSIONS_URL, headers={"Authorization": f"Bearer {token}x"})
         assert resp.status_code == 401
         assert resp.json()["error"]["code"] == "auth.token_invalid"
     finally:
@@ -136,9 +134,7 @@ async def test_algorithm_none_rejected(api_app_factory: Any) -> None:
     app, runtime = await api_app_factory([])
     try:
         async with await _client(app) as client:
-            resp = await client.get(
-                SESSIONS_URL, headers={"Authorization": f"Bearer {unsigned}"}
-            )
+            resp = await client.get(SESSIONS_URL, headers={"Authorization": f"Bearer {unsigned}"})
         assert resp.status_code == 401
         assert resp.json()["error"]["code"] == "auth.token_invalid"
     finally:

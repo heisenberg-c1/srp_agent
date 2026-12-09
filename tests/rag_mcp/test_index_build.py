@@ -238,12 +238,7 @@ def test_openai_embeddings_http_client_receives_bounded_batches() -> None:
 
         def create(self, *, input: list[str], **_: object) -> dict[str, object]:
             self.inputs.append(input)
-            return {
-                "data": [
-                    {"embedding": vector}
-                    for vector in _vectors(len(input))
-                ]
-            }
+            return {"data": [{"embedding": vector} for vector in _vectors(len(input))]}
 
     endpoint = FakeEmbeddingEndpoint()
     embedder = builder.OpenAIEmbeddings(

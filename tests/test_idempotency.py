@@ -68,18 +68,14 @@ async def test_invalid_key_is_rejected(api_app_factory: Any) -> None:
     app, runtime = await api_app_factory(chat_turn_messages(Intent.CHAT, "你好！"))
     try:
         async with await _client(app) as client:
-            resp = await client.post(
-                CHAT_URL, headers=_idem_headers("x"), json={"text": "你好"}
-            )
+            resp = await client.post(CHAT_URL, headers=_idem_headers("x"), json={"text": "你好"})
         assert resp.status_code == 400
         assert resp.json()["error"]["code"] == "idempotency.key_invalid"
     finally:
         await runtime.aclose()
 
 
-async def test_failure_releases_key(
-    api_app_factory: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_failure_releases_key(api_app_factory: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """第一轮抛错后，同一个 key 必须能立刻重试（不能等 TTL）。"""
     app, runtime = await api_app_factory(chat_turn_messages(Intent.CHAT, "你好！"))
     real_chat = runtime.chat
@@ -136,10 +132,7 @@ async def test_concurrent_acquire_yields_single_new(tmp_path: Path) -> None:
     await store.setup()
     try:
         results = await asyncio.gather(
-            *[
-                store.acquire(key="u:k-00000001", user_id="u", request_hash="h")
-                for _ in range(5)
-            ]
+            *[store.acquire(key="u:k-00000001", user_id="u", request_hash="h") for _ in range(5)]
         )
     finally:
         await store.aclose()

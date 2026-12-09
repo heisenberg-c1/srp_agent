@@ -68,10 +68,7 @@ def _unique_ranked_results(
         seen_ids.add(chunk_id)
         unique.append((result, score))
 
-    return [
-        (rank, result, score)
-        for rank, (result, score) in enumerate(unique, start=1)
-    ]
+    return [(rank, result, score) for rank, (result, score) in enumerate(unique, start=1)]
 
 
 def reciprocal_rank_fusion(

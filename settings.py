@@ -49,7 +49,6 @@ class RuntimeSettings(BaseSettings):
     # TTL 默认 30 天：单令牌方案（无 refresh token），401 后由前端重新换发。
     jwt_ttl_minutes: int = Field(default=43200, ge=1)
 
-
     # —— FastAPI 服务端口 ——
     api_host: str = "0.0.0.0"  # noqa: S104  # 开发默认监听全部接口，部署时按需收紧
     api_port: int = 8000
@@ -155,16 +154,16 @@ class RuntimeSettings(BaseSettings):
 
     # —— 限流
     rate_limit_enabled: bool = True
-    rate_limit_per_minute: int = Field(default=60, ge=1)                # 普通接口 / 身份
-    rate_limit_interactions_per_minute: int = Field(default=20, ge=1)   # 交互接口 / 身份
-    rate_limit_stream_concurrent: int = Field(default=3, ge=1)          # 每身份并发 SSE 上限
+    rate_limit_per_minute: int = Field(default=60, ge=1)  # 普通接口 / 身份
+    rate_limit_interactions_per_minute: int = Field(default=20, ge=1)  # 交互接口 / 身份
+    rate_limit_stream_concurrent: int = Field(default=3, ge=1)  # 每身份并发 SSE 上限
     # 必须带 `async+` 前缀：不带前缀拿到的是同步存储，装配期抛 TypeError。
-    rate_limit_storage_uri: str = "async+memory://"                     # prod: async+redis://host:6379/0
-    rate_limit_fail_open: bool = Field(default=True)                    # 后端故障时放行
+    rate_limit_storage_uri: str = "async+memory://"  # prod: async+redis://host:6379/0
+    rate_limit_fail_open: bool = Field(default=True)  # 后端故障时放行
 
     # —— 幂等（Idempotency-Key）——
     idempotency_enabled: bool = True
-    idempotency_ttl_s: int = Field(default=300, ge=1)                   # 重放窗口（秒）
+    idempotency_ttl_s: int = Field(default=300, ge=1)  # 重放窗口（秒）
 
     # —— SSE 生产级保证 ——
     # 心跳间隔：取中间层最小空闲超时的 1/3~1/2。有不可控云 LB（30s）时降到 10。

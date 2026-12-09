@@ -518,9 +518,7 @@ def api_runtime_factory(
 
 
 @pytest.fixture
-def api_app_factory(
-    api_runtime_factory: Callable[..., Any], tmp_path: Path
-) -> Callable[..., Any]:
+def api_app_factory(api_runtime_factory: Callable[..., Any], tmp_path: Path) -> Callable[..., Any]:
     """构造注入 fake 组合根 + 隔离事件库 + 隔离幂等表的 FastAPI 应用（lifespan 不跑）。
 
     WHY 注入隔离事件库：`create_app(event_repository=...)` 不传时会按 `settings.database_url`

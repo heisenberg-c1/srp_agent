@@ -224,9 +224,7 @@ class _RecordingExtractor:
     def __init__(self) -> None:
         self.inputs: list[Sequence[BaseMessage]] = []
 
-    async def extract(
-        self, messages: Sequence[BaseMessage], *, config: Any = None
-    ) -> list[Any]:
+    async def extract(self, messages: Sequence[BaseMessage], *, config: Any = None) -> list[Any]:
         self.inputs.append(list(messages))
         return []
 

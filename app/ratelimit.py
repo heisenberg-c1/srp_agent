@@ -57,7 +57,6 @@ class RateLimitRule:
 
 @dataclass(frozen=True)
 class RateLimitConfig:
-
     enabled: bool = True
     per_minute: int = 60
     interactions_per_minute: int = 20
@@ -159,11 +158,9 @@ class RateLimitMiddleware:
             return
 
         if not self._enter(identity, rule.concurrent):
-            await _reject(
-                send, path=path, retry_after=1, reason="concurrent", identity=identity
-            )
+            await _reject(send, path=path, retry_after=1, reason="concurrent", identity=identity)
             return
-        
+
         try:
             await self.app(scope, receive, send)
         finally:
@@ -204,6 +201,7 @@ class RateLimitMiddleware:
         else:
             self._active[identity] = current - 1
 
+
 def _identity(scope: dict[str, Any]) -> str:
     """限流身份：用户 ID + 路径。"""
     headers = _header_map(scope)
@@ -213,13 +211,15 @@ def _identity(scope: dict[str, Any]) -> str:
     client = scope.get("client") or ("unknown", 0)
     return f"ip:{client[0]}"
 
-def _header_map(scope: dict[str,Any]) -> dict[str, str]:
+
+def _header_map(scope: dict[str, Any]) -> dict[str, str]:
     headers: dict[str, str] = {}
     for k, v in scope.get("headers") or []:
         name = k.decode("latin-1").lower()
         if name not in headers:
             headers[name] = v.decode("latin-1")
     return headers
+
 
 async def _reject(send: Any, *, path: str, retry_after: int, reason: str, identity: str) -> None:
     """429：超限或并发名额用尽。"""

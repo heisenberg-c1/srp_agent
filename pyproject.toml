@@ -50,6 +50,10 @@ testpaths = ["tests"]
 [tool.ruff]
 target-version = "py312"
 line-length = 100
+# 非产品代码不参与风格约束：
+# - migrations/versions 由 `alembic revision` 按模板生成，手工改它下次生成又会还原；
+# - docs 是复盘笔记（含 lab 练手脚本），不属于交付代码。
+extend-exclude = ["migrations/versions", "docs"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "ASYNC", "S", "RUF"]
@@ -65,6 +69,8 @@ extend-ignore = ["RUF001", "RUF002", "RUF003"]
 # （假 UAT / 演示用 Fernet 派生源 / 假应用密钥），S105/S106 在此为误报；
 # 脚本的真实模式一律从环境读取 LARK_APP_SECRET / LARK_TOKEN_KEY，不硬编码。
 "scripts/demo_lark_binding.py" = ["S105", "S106"]
+# 中文文本夹具是单行长字符串，拆行会改变断言内容，故豁免行长规则（仅此文件）
+"scripts/test_splitter.py" = ["E501"]
 # S105 在本文件为误报：飞书 OAuth 端点 path 常量字面量含 "token"（`/oauth/token`）
 # 被判为「硬编码口令」。该值是公开的接口路径、非机密；真实机密只有从配置读取的
 # app_secret / lark_token_key（均经 SecretStr，绝不硬编码）。

@@ -108,9 +108,7 @@ async def test_delete_session(api_app_factory: Any) -> None:
             session_id = created.json()["session_id"]
             resp = await client.delete(f"/api/v1/sessions/{session_id}", headers=bearer_headers())
             assert resp.status_code == 204
-            again = await client.delete(
-                f"/api/v1/sessions/{session_id}", headers=bearer_headers()
-            )
+            again = await client.delete(f"/api/v1/sessions/{session_id}", headers=bearer_headers())
         assert again.status_code == 404
         assert again.json()["error"]["code"] == "session_error.not_found"
     finally:

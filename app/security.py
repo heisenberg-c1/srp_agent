@@ -39,6 +39,7 @@ _ephemeral_warned = False
 # 由本模块统一抛 APIError → 走项目统一错误信封
 _bearer = HTTPBearer(auto_error=False)
 
+
 class CurrentUser(BaseModel):
     """已验签的调用方身份（路由层唯一可信的身份来源）。
 
@@ -48,6 +49,7 @@ class CurrentUser(BaseModel):
 
     user_id: str
 
+
 def new_anonymous_user_id() -> str:
     """生成匿名主体 id（`anon_` + uuid4().hex）。
 
@@ -56,6 +58,7 @@ def new_anonymous_user_id() -> str:
     一眼看出「这是演示期的匿名身份」，不必再去查是不是注册用户。
     """
     return f"{ANON_SUB_PREFIX}{uuid4().hex}"
+
 
 def ensure_jwt_configured() -> None:
     """启动期校验：prod 缺 `JWT_SECRET` 直接失败，dev/test 只告警一次。
@@ -79,6 +82,7 @@ def ensure_jwt_configured() -> None:
     if not _ephemeral_warned:
         _ephemeral_warned = True
         logger.warning("JWT_SECRET 未配置，使用进程内随机密钥")
+
 
 def _secret() -> str:
     """取当前生效的签名密钥：配置优先，未配置则用进程内随机密钥（dev/test 兜底）。
@@ -108,6 +112,7 @@ def create_access_token(user_id: str, *, ttl_minutes: int | None = None) -> tupl
     token = jwt.encode(payload, _secret(), algorithm=ALGORITHM)
     return token, ttl * 60
 
+
 def decode_token(token: str) -> dict[str, Any]:
     """验签 + 校验必需声明；任何异常都转成 401 错误信封（不向上抛 PyJWT 原始异常）。
 
@@ -121,15 +126,13 @@ def decode_token(token: str) -> dict[str, Any]:
     """
     try:
         return jwt.decode(
-            token,
-            _secret(),
-            algorithms=[ALGORITHM],
-            options={"require": ["sub", "exp"]}
+            token, _secret(), algorithms=[ALGORITHM], options={"require": ["sub", "exp"]}
         )
     except jwt.ExpiredSignatureError:
         raise APIError(AUTH_TOKEN_EXPIRED, "token 已过期", status_code=401) from None
     except jwt.InvalidTokenError:
         raise APIError(AUTH_TOKEN_INVALID, "token 无效", status_code=401) from None
+
 
 async def get_current_user(
     cred: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
@@ -149,7 +152,8 @@ async def get_current_user(
     if payload.get("typ") != TOKEN_TYPE_ACCESS:
         raise APIError(AUTH_TOKEN_INVALID, "token 类型不合法", status_code=401)
     return CurrentUser(user_id=payload["sub"])
-    
+
+
 CurrentUserDep = Annotated[CurrentUser, Depends(get_current_user)]
 
 __all__ = [

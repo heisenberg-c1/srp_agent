@@ -40,6 +40,7 @@ def get_idempotency(request: Request) -> IdempotencyService:
     """获取应用级幂等服务（`create_app` 装配；关闭时为 no-op 实现）。"""
     return request.app.state.idempotency
 
+
 def get_turn_registry(request: Request) -> TurnRegistry:
     """获取应用级 SSE 轮次注册表（lifespan 装配到 `app.state.sse_turns`）。
 

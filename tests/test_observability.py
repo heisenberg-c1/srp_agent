@@ -628,9 +628,8 @@ async def test_out_of_band_save_receives_callbacks_and_metadata(
     assert metadata["langfuse_user_id"] == "u1"
     assert metadata["langfuse_trace_name"] == OUT_OF_BAND_TRACE_NAME
     # 归因键与对话 trace 同值：本地 trace_id 关联键两边同源（测试无请求上下文时同为缺省）。
-    assert (
-        metadata.get("request_trace_id")
-        == runtime.graph.configs[0]["metadata"].get("request_trace_id")
+    assert metadata.get("request_trace_id") == runtime.graph.configs[0]["metadata"].get(
+        "request_trace_id"
     )
     # 对话 trace 本体不受影响：仍是默认 trace 名。
     assert runtime.graph.configs[0]["metadata"]["langfuse_trace_name"] == TRACE_NAME
@@ -653,9 +652,7 @@ async def test_out_of_band_save_without_observability_stays_none(
     assert captured["metadata"] is None
 
 
-async def test_trivial_input_skips_out_of_band_save(
-    runtime_factory: Any, monkeypatch: Any
-) -> None:
+async def test_trivial_input_skips_out_of_band_save(runtime_factory: Any, monkeypatch: Any) -> None:
     """平凡输入（寒暄/确认/无意义字符）→ 跳过带外抽取（§7.1，每轮寒暄省一次抽取调用）。"""
     runtime = await runtime_factory(chat_turn_messages(Intent.CHAT, "你好！"), extractor=object())
     captured: dict[str, Any] = {}

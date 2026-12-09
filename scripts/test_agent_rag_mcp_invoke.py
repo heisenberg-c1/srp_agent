@@ -16,7 +16,6 @@ from services.rag_mcp.client_config import (
 )
 from settings import get_settings
 
-
 DEMO_INPUT = "员工工作10年有多少天年假？"
 THREAD_ID = "agent-rag-mcp-demo"
 TARGET_TOOL_NAME = "search_knowledge"

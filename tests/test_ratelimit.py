@@ -55,7 +55,7 @@ async def test_stream_concurrency_limit() -> None:
     gate = asyncio.Event()
 
     async def slow_app(scope: dict[str, Any], receive: Any, send: Any) -> None:
-        await gate.wait()          # 模拟一条还没推完的 SSE 流
+        await gate.wait()  # 模拟一条还没推完的 SSE 流
         await _ok_app(scope, receive, send)
 
     app = RateLimitMiddleware(
@@ -64,7 +64,7 @@ async def test_stream_concurrency_limit() -> None:
     path = "/api/v1/interactions/text/stream"
 
     tasks = [asyncio.create_task(app(_scope(path), None, _sent()[1])) for _ in range(3)]
-    await asyncio.sleep(0.05)      # 让 3 个任务都走到 gate.wait()，占满名额
+    await asyncio.sleep(0.05)  # 让 3 个任务都走到 gate.wait()，占满名额
 
     messages, send = _sent()
     await app(_scope(path), None, send)

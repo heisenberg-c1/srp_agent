@@ -5,6 +5,7 @@ WHY key 带 user_id 前缀：`Idempotency-Key` 由客户端生成，两个用户
 """
 
 from __future__ import annotations
+
 import logging
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -35,6 +36,7 @@ _PURGE_EVERY = 256
 #    2 个 NEW（两个请求都往下跑，等于没幂等），文件型下正确收敛为 1 NEW + 4 IN_PROGRESS。
 DEV_IDEMPOTENCY_DSN = "sqlite+aiosqlite:///./.idempotency.db"
 
+
 class IdempotencyDecision(StrEnum):
     """一次 acquire 的裁决结果（四个分支对应四种 HTTP 行为）。"""
 
@@ -42,7 +44,6 @@ class IdempotencyDecision(StrEnum):
     REPLAY = "replay"
     IN_PROGRESS = "in_progress"
     MISMATCH = "mismatch"
-
 
 
 class IdempotencyStore(Protocol):
@@ -53,9 +54,7 @@ class IdempotencyStore(Protocol):
     ) -> tuple[IdempotencyDecision, dict[str, Any] | None]:
         """尝试占位；返回 (决策, 缓存响应)。"""
 
-    async def complete(
-        self, *, key: str, response: dict[str, Any], status_code: int = 200
-    ) -> None:
+    async def complete(self, *, key: str, response: dict[str, Any], status_code: int = 200) -> None:
         """标记完成并写入可重放的响应体。"""
 
     async def abort(self, *, key: str) -> None:
@@ -66,6 +65,7 @@ class IdempotencyStore(Protocol):
 
     async def aclose(self) -> None:
         """关闭连接池。"""
+
 
 class _Base(DeclarativeBase):
     """SQLAlchemy declarative 基类（幂等表所属；独立 metadata）。"""
@@ -174,9 +174,7 @@ class SQLAlchemyIdempotencyStore:
 
         return IdempotencyDecision.IN_PROGRESS, None
 
-    async def complete(
-        self, *, key: str, response: dict[str, Any], status_code: int = 200
-    ) -> None:
+    async def complete(self, *, key: str, response: dict[str, Any], status_code: int = 200) -> None:
         """标记完成并落响应体；TTL 从**完成时刻**重新计时（长回答不吃占位窗口）。"""
         expires = datetime.now(UTC) + timedelta(seconds=self._ttl_s)
         async with self._factory() as session:
@@ -226,7 +224,7 @@ class SQLAlchemyIdempotencyStore:
             async with self._factory() as session:
                 await session.execute(delete(IdempotencyRow).where(IdempotencyRow.expires_at < now))
                 await session.commit()
-        except Exception as exc:  # noqa: BLE001 - 清理失败不影响幂等语义
+        except Exception as exc:
             logger.warning("幂等键清理失败：%s", exc)
 
 
@@ -235,6 +233,7 @@ def _to_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)
     return value.astimezone(UTC)
+
 
 def build_idempotency_store(
     database_url: str | None = None,

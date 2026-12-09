@@ -26,10 +26,7 @@ def _split_sentences(paragraph: str) -> list[str]:
 
 
 def _split_long_sentence(sentence: str) -> list[str]:
-    return [
-        sentence[index : index + _CHUNK_SIZE]
-        for index in range(0, len(sentence), _CHUNK_SIZE)
-    ]
+    return [sentence[index : index + _CHUNK_SIZE] for index in range(0, len(sentence), _CHUNK_SIZE)]
 
 
 def _pack_texts(texts: list[str], separator: str) -> list[str]:

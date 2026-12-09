@@ -268,6 +268,7 @@ def _header_map(scope: dict[str, Any]) -> dict[str, str]:
             headers[name] = value.decode("latin-1")
     return headers
 
+
 def verified_user_id(authorization: str | None) -> str | None:
     """从 `Authorization: Bearer <jwt>` 解出**已验签**的 `user_id`；解不出返回 None。
 
@@ -287,6 +288,7 @@ def verified_user_id(authorization: str | None) -> str | None:
         return str(decode_token(authorization.split(" ", 1)[1].strip())["sub"])
     except Exception:
         return None
+
 
 __all__ = [
     "CODE_STREAM_ERROR",

@@ -150,11 +150,7 @@ def _validate_embedding_options(
         or timeout <= 0
     ):
         raise ValueError("embedding_timeout must be a positive finite number")
-    if (
-        isinstance(max_retries, bool)
-        or not isinstance(max_retries, int)
-        or max_retries < 0
-    ):
+    if isinstance(max_retries, bool) or not isinstance(max_retries, int) or max_retries < 0:
         raise ValueError("embedding_max_retries must be a non-negative integer")
 
 
@@ -205,9 +201,7 @@ def _embed_documents_in_batches(
     for start in range(0, len(texts), batch_size):
         batch = texts[start : start + batch_size]
         batch_number = start // batch_size + 1
-        _diagnostic(
-            f"embedding_batch_start batch={batch_number}/{total_batches} size={len(batch)}"
-        )
+        _diagnostic(f"embedding_batch_start batch={batch_number}/{total_batches} size={len(batch)}")
         started_at = time.perf_counter()
         try:
             batch_vectors = embedder.embed_documents(batch)
@@ -267,8 +261,7 @@ def _normalize_vectors(
         raise ValueError("Embedding 结果包含维度不一致的向量")
     if row_dimensions[0] != expected_dimension:
         raise ValueError(
-            "Embedding 实际维度与配置维度不一致: "
-            f"{row_dimensions[0]} != {expected_dimension}"
+            f"Embedding 实际维度与配置维度不一致: {row_dimensions[0]} != {expected_dimension}"
         )
 
     try:
@@ -355,9 +348,7 @@ def _publish_bundle(
     still leave a temporarily invalid target bundle.
     """
     output_dir.mkdir(parents=True, exist_ok=True)
-    backup_dir = Path(
-        tempfile.mkdtemp(prefix=".rag-faiss-backup-", dir=str(output_dir.parent))
-    )
+    backup_dir = Path(tempfile.mkdtemp(prefix=".rag-faiss-backup-", dir=str(output_dir.parent)))
     backed_up: set[str] = set()
     published: list[str] = []
     keep_backup = False
@@ -394,8 +385,7 @@ def _publish_bundle(
                 keep_backup = True
                 names = ", ".join(rollback_errors)
                 raise IndexPublishError(
-                    "FAISS 索引发布失败且回滚不完整；"
-                    f"未恢复: {names}；备份保留在: {backup_dir}"
+                    f"FAISS 索引发布失败且回滚不完整；未恢复: {names}；备份保留在: {backup_dir}"
                 ) from exc
             raise IndexPublishError("FAISS 索引发布失败，原有产物已恢复") from exc
     finally:

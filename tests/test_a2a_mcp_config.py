@@ -33,9 +33,7 @@ def test_build_run_params(transport: MCPTransport, expected: dict) -> None:
     WHY 显式传 host/port：本服务与 tools_mcp 共享 `MCP_*` 环境变量（stdio 子进程
     继承 .env 属预期行为），断言默认值须隔离环境差异。
     """
-    settings = A2AMCPRuntimeSettings(
-        mcp_transport=transport, mcp_host="127.0.0.1", mcp_port=8102
-    )
+    settings = A2AMCPRuntimeSettings(mcp_transport=transport, mcp_host="127.0.0.1", mcp_port=8102)
     assert build_run_params(settings) == expected
 
 

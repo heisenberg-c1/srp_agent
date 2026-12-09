@@ -1,4 +1,5 @@
 """LLM 超时：总时长闸必须归一为 llm_error.timeout；块间隔闸必须真的被传进模型。"""
+
 from __future__ import annotations
 
 import asyncio

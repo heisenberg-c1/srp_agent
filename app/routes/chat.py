@@ -206,6 +206,7 @@ async def _resolve_input(
 
 #  生成侧（生产者）
 
+
 async def _turn_events(
     *,
     runtime: AgentRuntime,
@@ -338,6 +339,7 @@ def _stream_response(
 
 #  起一轮
 
+
 def _start_turn(
     *,
     registry: TurnRegistry,
@@ -366,11 +368,14 @@ def _start_turn(
             # 首帧携带 turn_id：客户端断线后靠它调重连端点。
             yield "session", {"session_id": session_id, "turn_id": turn_id}
             if source == "voice":
-                yield "status", {
-                    "status": "listening",
-                    "tool_name": None,
-                    "message": "正在识别语音",
-                }
+                yield (
+                    "status",
+                    {
+                        "status": "listening",
+                        "tool_name": None,
+                        "message": "正在识别语音",
+                    },
+                )
             # WHY 再包一层 aclosing：`_produce` 在缓冲溢出时会 break，注册表只关得掉
             # 本生成器；内层 `_turn_events` 若不被显式关闭，它的 finally（幂等收尾）
             # 就只能等 GC —— 与注册表里那条 aclosing 是同一个道理。

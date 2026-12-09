@@ -132,7 +132,6 @@ async def test_extract_empty_without_rejections_logs_signal(
 ) -> None:
     """空结果且无自报拒收 → INFO 信号（漏提排查入口：与「无记忆可存」可区分）。"""
 
-
     svc = make_llm_service([fake_structured_message(MemoryExtractionResult())])
     with caplog.at_level(logging.INFO, logger="agent.memory.extractor"):
         assert await MemoryExtractor(svc).extract([HumanMessage(content="现在几点了？")]) == []
@@ -143,7 +142,6 @@ async def test_extract_empty_with_rejections_no_signal(
     make_llm_service, caplog: pytest.LogCaptureFixture
 ) -> None:
     """模型自报拒收的空 → 不打「无候选产出」信号（两种空语义不同，不混报）。"""
-
 
     svc = make_llm_service(
         [
@@ -227,9 +225,7 @@ async def test_extract_passes_normal_output_verbatim(make_llm_service) -> None:
     normal = MemoryExtraction(
         kind="fact", content="用户是一名程序员", worth_reason="用户自述职业身份", importance=0.8
     )
-    svc = make_llm_service(
-        [fake_structured_message(MemoryExtractionResult(memories=[normal]))]
-    )
+    svc = make_llm_service([fake_structured_message(MemoryExtractionResult(memories=[normal]))])
     result = await MemoryExtractor(svc).extract([HumanMessage(content="我是一名程序员")])
 
     assert result == [normal]

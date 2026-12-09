@@ -120,7 +120,7 @@ def decode_request(raw: bytes | str) -> JsonRpcRequest:
     if not isinstance(payload, dict):
         raise invalid_request("请求体必须是 JSON 对象")
     if payload.get("jsonrpc") != "2.0":
-        raise invalid_request("jsonrpc 字段必须为 \"2.0\"")
+        raise invalid_request('jsonrpc 字段必须为 "2.0"')
     method = payload.get("method")
     if not isinstance(method, str) or not method:
         raise invalid_request("缺少 method 字段")
