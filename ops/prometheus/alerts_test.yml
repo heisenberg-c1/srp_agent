@@ -1,0 +1,68 @@
+# 告警规则单测（promtool test rules）——把"误报"这件事变成断言。
+#
+# 运行（需 Docker）：
+#   docker run --rm -v "$PWD/ops/prometheus:/etc/prometheus" \
+#     --entrypoint promtool prom/prometheus:latest \
+#     test rules /etc/prometheus/alerts_test.yml
+#
+# 两个场景直接对应线上踩到的坑：
+#   1. 闲聊 20 分钟、一次工具都没调 —— 旧规则 SrpNoToolCalls 会误报，新规则必须沉默；
+#   2. 启动降级为空工具集 —— 必须告警。
+#
+# WHY 用合成序列而不是等真实流量：告警的"该响"与"不该响"都要能被确定性地验证，
+# 否则只能靠"跑十分钟看看"，既慢又不可重复。
+
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  # —— 场景 1：纯闲聊，工具数为 12，零工具调用 → 不得告警 ——
+  - interval: 1m
+    input_series:
+      - series: 'srp_interactions_total'
+        values: '0+1x20'
+      - series: 'srp_tools_registered'
+        values: '12+0x20'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SrpToolsUnavailable
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: SrpToolFailureRate
+        exp_alerts: []  # 无工具调用 → 分母为空 → 无结果 → 不告警
+
+  # —— 场景 2：启动即降级（工具数 0）→ 必须告警 ——
+  - interval: 1m
+    input_series:
+      - series: 'srp_tools_registered'
+        values: '0+0x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: SrpToolsUnavailable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "工具集为空——MCP 降级，Agent 只能纯文本作答"
+              description: "启动时从 MCP 加载到 0 个工具（见 agent/tools/factory.py 重试耗尽分支）。检查 tools_mcp / lark_mcp / a2a_mcp 后重启 api。"
+
+  # —— 场景 3：工具在跑但全部失败 → 失败率告警 ——
+  - interval: 1m
+    input_series:
+      - series: 'srp_tool_status_total{status="error"}'
+        values: '0+1x20'
+      - series: 'srp_tool_status_total{status="ok"}'
+        values: '0+0x20'
+      - series: 'srp_tools_registered'
+        values: '12+0x20'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: SrpToolFailureRate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "工具调用失败率 100%"
+              description: "工具在跑但失败率高——MCP 运行期故障或工具入参问题。去 Langfuse 按 tool 事件筛具体调用。"

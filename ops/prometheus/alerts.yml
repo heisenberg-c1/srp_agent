@@ -37,25 +37,33 @@ groups:
           summary: "5 分钟错误率 {{ $value | humanizePercentage }}"
           description: "错误率超过 5%，先去 Langfuse 按 status=error 筛最近 trace 定位。"
 
-      # —— 静默失效：有对话但零工具调用 ——
-      # 这条是接入 Prometheus 的**主要理由**。`agent/tools/factory.py` 在 MCP 重试耗尽后
-      # 会降级为空工具集（只记一条日志），此时 Agent 仍能纯文本作答、请求不失败 ——
-      # 在 Langfuse 里表现为"模型这轮没调工具"，看不出是故障。
-      #
-      # WHY `or vector(0)`：从未调用过任何工具时，`rate(srp_tool_status_total[10m])`
-      # 返回**空向量**而不是 0，`== 0` 也就匹配不上 —— 恰好把"一开始就坏"这个最典型的
-      # 场景漏掉。`or vector(0)` 把"无样本"归一成"0 次调用"。
-      - alert: SrpNoToolCalls
-        expr: |
-          (sum(rate(srp_tool_status_total[10m])) or vector(0)) == 0
-          and
-          (sum(rate(srp_interactions_total[10m])) or vector(0)) > 0
-        for: 10m
+      # —— 工具面：拆成「能力」与「表现」两条 ——
+      # WHY 拆：早期只有一条 `SrpNoToolCalls`（有对话但零工具调用），它是**用结果推断能力**，
+      # 而"闲聊不调工具"是正常态 —— 规则无法区分"这轮不需要工具"和"工具集空了"，
+      # 用户安静聊十分钟就会误报。加流量门槛只能减少误报，不能消除。
+      # 正确做法：能力直接测（启动期工具数），表现单独测（运行期失败率）。
+      - alert: SrpToolsUnavailable
+        expr: srp_tools_registered == 0
+        for: 5m
         labels:
           severity: critical
         annotations:
-          summary: "有对话但零工具调用——疑似 MCP 降级为空工具集"
-          description: "10 分钟内持续有对话、却没有任何工具调用，检查 tools_mcp / lark_mcp / a2a_mcp 健康状态。"
+          summary: "工具集为空——MCP 降级，Agent 只能纯文本作答"
+          description: "启动时从 MCP 加载到 0 个工具（见 agent/tools/factory.py 重试耗尽分支）。检查 tools_mcp / lark_mcp / a2a_mcp 后重启 api。"
+          # 注：纯本地开发若刻意不接 MCP，本规则会常亮 —— 那种环境请注释掉此条。
+
+      - alert: SrpToolFailureRate
+        expr: |
+          sum(rate(srp_tool_status_total{status="error"}[10m]))
+          /
+          sum(rate(srp_tool_status_total[10m])) > 0.2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "工具调用失败率 {{ $value | humanizePercentage }}"
+          description: "工具在跑但失败率高——MCP 运行期故障或工具入参问题。去 Langfuse 按 tool 事件筛具体调用。"
+          # 无工具调用时分母为空 → 表达式无结果 → 不告警（闲聊不会误报）。
 
       # —— 静默丢数据 ——
       # 事件 sink 队列满会丢最旧事件，事件表从此不完整（`/api/v1/logs/recent` 会缺条目），
