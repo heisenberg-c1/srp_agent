@@ -21,7 +21,7 @@ from langgraph.store.memory import InMemoryStore
 from langgraph.store.postgres.aio import AsyncPostgresStore
 
 from agent.core.config import AgentFrameworkConfig
-from shared.db import normalize_dsn
+from shared.db import libpq_dsn
 from shared.embeddings import EmbeddingsFactory
 
 
@@ -93,8 +93,11 @@ async def _build_postgres_backends(
 
     DSN 必须先经 `normalize_dsn()`：这两个 API 只接受连接串、不暴露任何连接参数，
     Postgres 的超时护栏只能随 DSN 进来（见 `shared/db.py` 模块 docstring）。
+    但**不能直接喂 `normalize_dsn()` 的结果**：它产出 SQLAlchemy URL（`+psycopg` 方言），
+    而 `from_conn_string` 内部把串原样交给 `psycopg.connect` —— libpq 不认方言标记，
+    会报 `invalid connection option`。故走 `libpq_dsn()`：同一套护栏，libpq 形态。
     """
-    dsn = normalize_dsn(database_url) or database_url
+    dsn = libpq_dsn(database_url) or database_url
     store_cm = AsyncPostgresStore.from_conn_string(dsn, index=index)
     store = await store_cm.__aenter__()
     try:

@@ -141,6 +141,30 @@ def normalize_dsn(raw: Any) -> str | None:
     return _apply_pg_guards(value)
 
 
+def libpq_dsn(raw: Any) -> str | None:
+    """把配置 DSN 转成 **libpq 可直接吃**的连接串（给 psycopg / langgraph 用）。
+
+    WHY 必须有这一步：`normalize_dsn()` 产出的是 **SQLAlchemy URL** —— `+psycopg` 是
+    SQLAlchemy 的方言标记，libpq 不认识。psycopg 拿到这种串时，因为不匹配
+    `postgresql://` 前缀，会退化成「关键字式 conninfo」解析：把整段
+    `postgresql+psycopg://...?connect_timeout` 当成一个参数名，报
+    `invalid connection option` —— 即 `AsyncPostgresStore` / `AsyncPostgresSaver`
+    建连失败的根因（它们的 `from_conn_string` 直接把串交给 `psycopg.connect`）。
+
+    WHY 只摘方言、不重拼 query：libpq 的 URI 形态**本身支持** `connect_timeout` 与
+    `options` 查询参数（实测 `conninfo_to_dict` 能完整还原 GUC），所以超时护栏原样
+    保留。重拼 query 会造出「两套护栏逻辑」，正是本模块开头反对的分叉。
+
+    非 Postgres DSN（如 SQLite）原样返回：本函数对任意输入都不炸。
+    """
+    url = normalize_dsn(raw)
+    if url is None:
+        return None
+    if url.startswith("postgresql+psycopg://"):
+        return "postgresql://" + url[len("postgresql+psycopg://") :]
+    return url
+
+
 def new_engine(raw: Any = None) -> AsyncEngine:
     """构造一个**私有**引擎：不注册、不共享，由调用方（仓库）负责 `dispose()`。
 
