@@ -47,6 +47,8 @@ async def metrics_prometheus(request: Request) -> Response:
     # `sse_turns` 只在 lifespan 里装配（测试用 ASGITransport 不跑 lifespan），
     # 故两级 getattr 兜底：缺对象 → 空表 → 0，而不是让运维接口 500。
     turns = getattr(getattr(state, "sse_turns", None), "_turns", {})
+    # 同理 `runtime`：未跑 lifespan 时不存在 → 0（= 尚未装配，不是"降级"）。
+    runtime = getattr(state, "runtime", None)
     body = render_prometheus(
         state.metrics,
         environment=get_settings().environment,
@@ -54,5 +56,7 @@ async def metrics_prometheus(request: Request) -> Response:
         # 注意：读的是私有属性。TurnRegistry 加只读 property 后应改用它
         # （抓取路径不该依赖内部结构，否则将来重构会静默改坏这一行）。
         sse_active=len(turns),
+        # 装配期事实：MCP 重试耗尽会降级为空工具集，这是它唯一的直接信号。
+        tools_registered=getattr(runtime, "tools_count", 0),
     )
     return Response(body, media_type=CONTENT_TYPE)

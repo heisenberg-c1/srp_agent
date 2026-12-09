@@ -147,6 +147,11 @@ class AgentRuntime:
     # 观测句柄（Phase D）：进程级单例，未配置 `LANGFUSE_*` 时为 None（图零观测回调）。
     # 与其余句柄不同，它**不随装配失败回滚**（进程级、不持有 runtime 资源）。
     observability: Observability | None = None
+    # 启动时从 MCP 加载到的工具数（装配事实，非运行期状态）。
+    # WHY 单独记一个数：`build_tools_from_mcp` 重试耗尽会**降级为空工具集**（只记一条
+    # 日志，请求不失败），而"空工具集"从对话结果上无法与"这轮不需要工具"区分 ——
+    # 只能靠这个装配期事实直接暴露（`/metrics/prometheus` 的 srp_tools_registered）。
+    tools_count: int = 0
     # A2A 入站任务注册表（task↔session 一一对应；随进程生命周期，无持久化）。
     a2a_tasks: A2ATaskRegistry = field(default_factory=A2ATaskRegistry)
 
@@ -250,6 +255,7 @@ class AgentRuntime:
             _memory_backends=memory_backends,
             _session_backend=session_backend,
             observability=observability,
+            tools_count=len(tools),
         )
 
     async def aclose(self) -> None:

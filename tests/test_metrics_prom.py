@@ -159,6 +159,18 @@ def test_extra_metrics_are_passed_through() -> None:
     assert "srp_sse_turns_active 3" in lines
 
 
+def test_tools_registered_is_always_emitted() -> None:
+    """装配期工具数单独成一条 gauge：0 必须出现（"没有工具"本身就是信号）。
+
+    WHY 单独一条：空工具集无法从 tool_called 反推 —— 闲聊本来就不调工具。
+    缺席的样本在 Prometheus 里等于"不知道"，所以默认 0 也必须渲染出来。
+    """
+    assert "srp_tools_registered 7" in _lines(
+        render_prometheus(MetricsRegistry(), tools_registered=7)
+    )
+    assert "srp_tools_registered 0" in _lines(render_prometheus(MetricsRegistry()))
+
+
 # —— 转义（破了会静默毁掉整页解析）——
 
 

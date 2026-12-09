@@ -104,12 +104,16 @@ def render_prometheus(
     environment: str = "",
     sink_dropped: int = 0,
     sse_active: int = 0,
+    tools_registered: int = 0,
 ) -> str:
     """把指标注册表的当前状态渲染成 Prometheus 文本。
 
-    `sink_dropped` / `sse_active` 由调用方从 `app.state` 取：
-    它们不在 `MetricsRegistry` 里（一个属于事件 sink，一个属于 SSE 注册表），
+    `sink_dropped` / `sse_active` / `tools_registered` 由调用方从 `app.state` 取：
+    它们不在 `MetricsRegistry` 里（分别属于事件 sink、SSE 注册表、runtime 装配事实），
     强行塞进 registry 会让折叠器承担它不该承担的职责。
+
+    `tools_registered` 是本层唯一"装配期事实"型指标：它让「空工具集」变成可直接观测的
+    状态，而不是靠「有对话但零工具调用」去猜（闲聊本来就不调工具，那个推断必然误报）。
     """
     doc = _Doc()
 
@@ -192,6 +196,16 @@ def render_prometheus(
             p95_ms=registry.tool_latency.percentile(95),
             labels=[],
         )
+
+    # —— 工具装配（**能力**，不是表现）——
+    # 与上面的 tool_* 区分：那些是"实际调用发生了什么"，这个是"启动时手里有几个工具"。
+    # 空工具集只能从这里看出来 —— 从调用结果反推必然与"这轮不需要工具"混淆。
+    doc.family(
+        "srp_tools_registered",
+        "gauge",
+        "Tools loaded from MCP at startup; 0 means degraded to an empty toolset.",
+    )
+    doc.sample("srp_tools_registered", [], tools_registered)
 
     # —— 资源与静默失败 ——
     doc.family(
